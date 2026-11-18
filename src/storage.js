@@ -2,7 +2,7 @@
 export const SAVE_KEY = 'zurizuri-dino:v1';
 
 export function emptySave() {
-  return { cleared: {}, perfect: {}, lang: null, last: 1 };
+  return { cleared: {}, perfect: {}, lang: null, last: 1, sound: true };
 }
 
 function cleanFlags(obj) {
@@ -26,6 +26,7 @@ export function loadSave(storage) {
     data.perfect = cleanFlags(parsed.perfect);
     if (parsed.lang === 'en' || parsed.lang === 'ja') data.lang = parsed.lang;
     if (Number.isInteger(parsed.last) && parsed.last >= 1) data.last = parsed.last;
+    if (parsed.sound === false) data.sound = false; // sound is ON unless saved OFF
   } catch (e) {
     return emptySave();
   }
@@ -53,6 +54,17 @@ export function recordClear(data, level, moves, min) {
   data.cleared[level] = true;
   if (moves <= min) data.perfect[level] = true;
   return data;
+}
+
+// True when every level 1..count has been cleared (or cleared perfectly).
+export function allCleared(data, count) {
+  for (let i = 1; i <= count; i++) if (!data.cleared[i]) return false;
+  return true;
+}
+
+export function allPerfect(data, count) {
+  for (let i = 1; i <= count; i++) if (!data.perfect[i]) return false;
+  return true;
 }
 
 // "Play" continues from the first level not cleared yet (after the last one

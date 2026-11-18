@@ -28,6 +28,33 @@ map to join the land and bring them together. 20 levels, in English and Japanese
 
 All 20 levels can be chosen from the start.
 
+When the land connects, the path lights up from one dino to the other, and the
+two dinos walk along the shortest path and meet in the middle. Tap anywhere to
+skip straight to the result. With *reduce motion* turned on in the system
+settings, only the path lights up.
+
+### Eras
+
+The levels are grouped into three eras, each with its own colours:
+
+| Era | Levels | Look |
+|---|---|---|
+| Triassic (三畳紀) | 1–6 | red-brown land, deep blue-green sea — the continents are still joined |
+| Jurassic (ジュラ紀) | 7–13 | dark green land, blue sea |
+| Cretaceous (白亜紀) | 14–20 | bright green land with flowers, light blue sea |
+
+The era's name is shown briefly when its first level opens. After all 20 levels
+are cleared, one last screen follows.
+
+### Sound
+
+Sound is **on** by default and can be switched off on the title screen or with
+the speaker button while playing (the choice is saved). Browsers only allow
+audio after the first tap or key press. All sounds — the shifting thud, the
+locked knock, the rising notes of the path, the meeting chime and a very quiet
+sea-wave ambience during play — are synthesized at run time with the Web Audio
+API. There is no music and there are no audio files.
+
 ## Running it
 
 No build step and no dependencies. ES modules need to be served over HTTP, so
@@ -48,10 +75,13 @@ npm test
 ```
 
 Runs `scripts/check.js` with Node.js only. It checks the shift / wrap / lock /
-connection rules, undo and restart, saving (including broken save data), that
-English and Japanese text have the same keys, and runs an exhaustive
-breadth-first search on all 20 levels to confirm each listed minimum and sample
-answer.
+connection rules, undo and restart, saving (including broken save data and the
+sound setting), that English and Japanese text have the same keys, and runs an
+exhaustive breadth-first search on all 20 levels to confirm each listed minimum
+and sample answer. It also checks the meeting path (shortest, one orthogonal
+step at a time, on all 20 levels), where the dinos stop for odd and even path
+lengths, the era of every level, the shift easing's overshoot, and that the
+sound code runs silently without Web Audio.
 
 ## Checking parameters
 
@@ -60,7 +90,7 @@ answer.
 | `?level=N` | Start directly at level N (1–20). |
 | `?lang=en` / `?lang=ja` | Force the language. |
 | `?reset` | Delete the saved progress first. |
-| `?demo=1` | Play the level's sample answer automatically (one shift every 0.6 s) until the clear screen. Use with `?level=N`; level 1 if omitted. |
+| `?demo=1` | Play the level's sample answer automatically (one shift every 0.6 s) until the clear screen. Use with `?level=N`; level 1 if omitted. If that clear completes all 20 levels, it moves on to the final screen. |
 
 Example: `index.html?level=20&demo=1&lang=ja`
 
@@ -71,6 +101,7 @@ Progress is saved in `localStorage` under the key `zurizuri-dino:v1`.
 - Design and direction: Rakko & Manabu (ラッコとまなぶ)
 - Code: written with Claude (Anthropic) from the author's design notes; reviewed and play-tested by the author
 - Levels: generated and verified by an exhaustive solver, then chosen by hand
+- Sound: synthesized at run time with the Web Audio API; no recorded samples
 - Made for GitHub Game Off 2026 (theme: SHIFT)
 
 ## License

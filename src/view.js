@@ -1,7 +1,8 @@
 // Board drawing: arrows / locks around the field, tiles, dinos, animations.
-// Placeholder art (green land, blue sea, round dinos); real art comes later.
-import { LAYOUT } from './layout.js';
+// Placeholder art (colored land / sea per era, round dinos); real art comes later.
+import { LAYOUT, MEET } from './layout.js';
 import { isLocked } from './board.js';
+import { meetSchedule, walkRoutes } from './meet.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -23,6 +24,16 @@ function arrowSvg() {
   svg.setAttribute('aria-hidden', 'true');
   const p = document.createElementNS(SVG_NS, 'path');
   p.setAttribute('d', 'M8 4 L17 12 L8 20 Z'); // points right; rotated by CSS
+  svg.appendChild(p);
+  return svg;
+}
+
+function heartSvg() {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS(SVG_NS, 'path');
+  p.setAttribute('d', 'M12 21 C5 15.5 2 12.5 2 8.5 C2 5.5 4.4 3.5 7 3.5 C9 3.5 10.8 4.7 12 6.5 C13.2 4.7 15 3.5 17 3.5 C19.6 3.5 22 5.5 22 8.5 C22 12.5 19 15.5 12 21 Z');
   svg.appendChild(p);
   return svg;
 }
@@ -65,6 +76,9 @@ export class BoardView {
     this.root.innerHTML = '';
     this.root.classList.add('board');
     this.root.style.setProperty('--n', n);
+    this.root.style.setProperty('--walk-ms', `${MEET.walkStepMs}ms`);
+    this.root.style.setProperty('--jump-ms', `${MEET.jumpMs}ms`);
+    this.root.style.setProperty('--shake-ms', `${LAYOUT.shakeMs}ms`);
 
     // Arrow / lock slots around the field (slot coordinates include the frame).
     for (const type of ['r', 'c']) {
@@ -117,11 +131,13 @@ export class BoardView {
       }
     }
 
+    this.dinos = {};
     for (const [name, pos] of [['a', puzzle.a], ['b', puzzle.b]]) {
       const d = el('div', `dino dino-${name}`, this.dinoLayer);
       place(d, pos.r, pos.c);
       el('span', 'eye left', d);
       el('span', 'eye right', d);
+      this.dinos[name] = d;
     }
     this.renderTiles();
   }
@@ -176,8 +192,9 @@ export class BoardView {
       e.style.transform = tf;
     }
     void this.field.offsetWidth; // apply the start position before animating
+    const ease = `cubic-bezier(${LAYOUT.shiftEase.join(', ')})`;
     for (const e of els) {
-      e.style.transition = `transform ${LAYOUT.animMs}ms ease-out`;
+      e.style.transition = `transform ${LAYOUT.animMs}ms ${ease}`;
       e.style.transform = '';
     }
     const ghosts = this.ghosts;
@@ -205,19 +222,107 @@ export class BoardView {
     for (const [key, b] of this.arrows) b.classList.toggle('blink', key === moveKey);
   }
 
-  // Light the path cells one by one. Resolves when done.
-  showPath(path) {
+  // The meeting show (see src/meet.js for the timeline):
+  // light the path A -> B, walk both dinos to the middle, hop, heart.
+  // opts: { reduced, onNote(i), onMeet() }. Returns { done: Promise, skip() };
+  // skip() jumps straight to the final picture and resolves `done`.
+  playMeet(path, opts = {}) {
     this.setHint(null);
     this.root.classList.add('cleared');
-    return new Promise((resolve) => {
-      path.forEach((p, i) => {
-        setTimeout(() => {
-          const d = el('div', 'pathcell', this.pathLayer);
-          place(d, p.r, p.c);
-        }, i * LAYOUT.pathStepMs);
+    const reduced = !!opts.reduced;
+    const sched = meetSchedule(path.length, reduced);
+    const routes = walkRoutes(path);
+    const timers = [];
+    const lit = new Set();
+    let finished = false;
+    let resolveDone;
+    const done = new Promise((r) => { resolveDone = r; });
+    const at = (ms, fn) => timers.push(setTimeout(fn, ms));
+
+    const light = (i, animate = true) => {
+      if (lit.has(i)) return;
+      lit.add(i);
+      const d = el('div', animate ? 'pathcell' : 'pathcell still', this.pathLayer);
+      place(d, path[i].r, path[i].c);
+    };
+
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      timers.forEach(clearTimeout);
+      resolveDone();
+    };
+
+    sched.light.forEach((ms, i) => at(ms, () => {
+      light(i);
+      if (opts.onNote) opts.onNote(i);
+    }));
+    if (!reduced) {
+      for (let s = 1; s <= sched.walkSteps; s++) {
+        at(sched.walkStart + (s - 1) * MEET.walkStepMs, () => this.walkTo(routes, s, true));
+      }
+      at(sched.meet, () => {
+        this.walkTo(routes, Infinity, false);
+        for (const d of Object.values(this.dinos)) {
+          d.classList.remove('jump');
+          void d.offsetWidth;
+          d.classList.add('jump');
+        }
+        if (opts.onMeet) opts.onMeet();
       });
-      setTimeout(resolve, path.length * LAYOUT.pathStepMs + LAYOUT.clearDelayMs);
-    });
+      at(sched.heart, () => this.showHeart(routes, true));
+    }
+    at(sched.panel, finish);
+
+    const skip = () => {
+      if (finished) return;
+      timers.forEach(clearTimeout);
+      path.forEach((_, i) => light(i, false));
+      if (!reduced) {
+        this.walkTo(routes, Infinity, false);
+        for (const d of Object.values(this.dinos)) d.classList.remove('moving', 'jump');
+        this.showHeart(routes, false);
+      }
+      finish();
+    };
+    return { done, skip };
+  }
+
+  // Put each dino `step` cells along its route (clamped to its stop).
+  walkTo(routes, step, walking) {
+    for (const name of ['a', 'b']) {
+      const route = routes[name];
+      const d = this.dinos[name];
+      const idx = Math.min(step, route.length - 1);
+      const p = route[idx];
+      place(d, p.r, p.c);
+      let ox = 0;
+      let oy = 0;
+      if (routes.stops.shared && idx === route.length - 1 && route.length > 1) {
+        // Both share the middle cell: each stays on the side it came from.
+        const prev = route[route.length - 2];
+        ox = (prev.c - p.c) * MEET.sameCellOffset;
+        oy = (prev.r - p.r) * MEET.sameCellOffset;
+      }
+      d.style.setProperty('--ox', ox);
+      d.style.setProperty('--oy', oy);
+      d.classList.add('moving');
+      d.classList.toggle('walking', walking);
+    }
+  }
+
+  // One small heart above the two dinos.
+  showHeart(routes, animate) {
+    if (this.heart) return;
+    const pa = this.dinos.a.style;
+    const pb = this.dinos.b.style;
+    const num = (s, k) => Number(s.getPropertyValue(k)) || 0;
+    const r = (num(pa, '--r') + num(pa, '--oy') + num(pb, '--r') + num(pb, '--oy')) / 2;
+    const c = (num(pa, '--c') + num(pa, '--ox') + num(pb, '--c') + num(pb, '--ox')) / 2;
+    const h = el('div', animate ? 'heart' : 'heart still', this.dinoLayer);
+    place(h, r, c);
+    h.appendChild(heartSvg());
+    this.heart = h;
   }
 
   // Cell under a client point, or null when outside the field.

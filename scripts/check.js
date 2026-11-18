@@ -9,9 +9,14 @@ import { Game } from '../src/game.js';
 import { LEVELS } from '../src/levels.js';
 import {
   SAVE_KEY, loadSave, writeSave, recordClear, emptySave, clearSave, continueLevel,
+  allCleared, allPerfect,
 } from '../src/storage.js';
 import { STRINGS, LANGS, t, detectLang } from '../src/i18n.js';
 import { parseParams } from '../src/params.js';
+import { meetPath, meetStops, walkRoutes, meetSchedule } from '../src/meet.js';
+import { ERAS, eraOf, isEraStart, eraCssVars } from '../src/eras.js';
+import { Sound, SOUND, scaleFreq } from '../src/sound.js';
+import { LAYOUT, MEET } from '../src/layout.js';
 
 let passed = 0;
 let failed = 0;
@@ -256,9 +261,238 @@ test('URL parameters', () => {
   assert.equal(parseParams('?lang=fr', 20).lang, null);
 });
 
+// ---- meeting show: shortest path and where the dinos stop ----
+// Independent BFS distance (no path reconstruction) to confirm "shortest".
+function bfsDistance(cells, n, a, b) {
+  const dist = new Array(n * n).fill(-1);
+  const start = a.r * n + a.c;
+  dist[start] = 0;
+  const q = [start];
+  for (let i = 0; i < q.length; i++) {
+    const cur = q[i];
+    const r = Math.floor(cur / n);
+    const c = cur % n;
+    for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nr = r + dr;
+      const nc = c + dc;
+      if (nr < 0 || nc < 0 || nr >= n || nc >= n) continue;
+      const k = nr * n + nc;
+      if (cells[k] && dist[k] < 0) { dist[k] = dist[cur] + 1; q.push(k); }
+    }
+  }
+  return dist[b.r * n + b.c];
+}
+
+LEVELS.forEach((lv, i) => {
+  test(`level ${i + 1}: meeting path is the shortest A->B land path, one orthogonal step at a time`, () => {
+    const g = new Game(lv.board);
+    for (const mv of parseSolution(lv.solution)) g.shift(mv);
+    const { a, b } = g.puzzle;
+    const path = meetPath(g.cells, g.n, a, b);
+    assert.ok(path, 'no path after the sample answer');
+    assert.deepEqual(path[0], a, 'starts at A');
+    assert.deepEqual(path[path.length - 1], b, 'ends at B');
+    for (let k = 0; k < path.length; k++) {
+      const p = path[k];
+      assert.equal(g.cells[p.r * g.n + p.c], 1, `cell ${k} is not land`);
+      if (k > 0) {
+        const q = path[k - 1];
+        assert.equal(Math.abs(p.r - q.r) + Math.abs(p.c - q.c), 1, `step ${k} is not one up/down/left/right`);
+      }
+    }
+    assert.equal(new Set(path.map((p) => `${p.r},${p.c}`)).size, path.length, 'path visits a cell twice');
+    assert.equal(path.length - 1, bfsDistance(g.cells, g.n, a, b), 'not the shortest');
+    assert.deepEqual(meetPath(g.cells, g.n, a, b), path, 'same board gives the same path');
+    // Both dinos walk the same number of steps and end next to / on each other.
+    const routes = walkRoutes(path);
+    assert.equal(routes.a.length, routes.b.length);
+    const ea = routes.a[routes.a.length - 1];
+    const eb = routes.b[routes.b.length - 1];
+    assert.ok(Math.abs(ea.r - eb.r) + Math.abs(ea.c - eb.c) <= 1);
+  });
+});
+
+test('meeting place: odd path -> middle cell, even path -> middle two cells', () => {
+  assert.deepEqual(meetStops(3), { a: 1, b: 1, shared: true });
+  assert.deepEqual(meetStops(5), { a: 2, b: 2, shared: true });
+  assert.deepEqual(meetStops(7), { a: 3, b: 3, shared: true });
+  assert.deepEqual(meetStops(2), { a: 0, b: 1, shared: false });
+  assert.deepEqual(meetStops(4), { a: 1, b: 2, shared: false });
+  assert.deepEqual(meetStops(6), { a: 2, b: 3, shared: false });
+  assert.throws(() => meetStops(1));
+  const p5 = [{ r: 0, c: 0 }, { r: 0, c: 1 }, { r: 0, c: 2 }, { r: 1, c: 2 }, { r: 1, c: 3 }];
+  const r5 = walkRoutes(p5);
+  assert.deepEqual(r5.a, p5.slice(0, 3));
+  assert.deepEqual(r5.b, [p5[4], p5[3], p5[2]]);
+  const p4 = p5.slice(0, 4);
+  const r4 = walkRoutes(p4);
+  assert.deepEqual(r4.a, [p4[0], p4[1]]);
+  assert.deepEqual(r4.b, [p4[3], p4[2]]);
+});
+
+test('meeting timeline: light -> walk -> meet -> heart -> panel; reduced motion only lights', () => {
+  const s = meetSchedule(7);
+  assert.equal(s.light.length, 7);
+  assert.equal(s.light[1] - s.light[0], MEET.pathStepMs);
+  assert.equal(s.walkSteps, 3);
+  assert.ok(s.walkStart > s.light[6]);
+  assert.equal(s.meet - s.walkStart, 3 * MEET.walkStepMs + MEET.pauseAfterWalkMs);
+  assert.ok(s.heart > s.meet && s.panel > s.heart);
+  assert.ok(s.panel >= 1800 && s.panel <= 3200, `typical show takes ${s.panel} ms`);
+  const r = meetSchedule(7, true);
+  assert.equal(r.light.length, 7);
+  assert.equal(r.walkStart, null);
+  assert.equal(r.meet, null);
+  assert.ok(r.panel < s.panel);
+});
+
+// ---- shift feel ----
+test('shift easing overshoots a little, within the limit', () => {
+  const [x1, y1, x2, y2] = LAYOUT.shiftEase;
+  const bez = (p1, p2, u) => 3 * (1 - u) * (1 - u) * u * p1 + 3 * (1 - u) * u * u * p2 + u * u * u;
+  let maxY = 0;
+  for (let k = 0; k <= 1000; k++) {
+    const u = k / 1000;
+    assert.ok(bez(x1, x2, u) >= -1e-9 && bez(x1, x2, u) <= 1 + 1e-9);
+    maxY = Math.max(maxY, bez(y1, y2, u));
+  }
+  assert.ok(maxY > 1, 'no overshoot');
+  assert.ok(maxY <= 1 + LAYOUT.maxOvershoot, `overshoot ${(maxY - 1) * 100}%`);
+  assert.equal(LAYOUT.animMs, 150);
+});
+
+// ---- eras ----
+test('eras: levels 1-6 Triassic, 7-13 Jurassic, 14-20 Cretaceous', () => {
+  assert.deepEqual(ERAS.map((e) => e.id), ['triassic', 'jurassic', 'cretaceous']);
+  for (let i = 1; i <= 6; i++) assert.equal(eraOf(i).id, 'triassic', `level ${i}`);
+  for (let i = 7; i <= 13; i++) assert.equal(eraOf(i).id, 'jurassic', `level ${i}`);
+  for (let i = 14; i <= 20; i++) assert.equal(eraOf(i).id, 'cretaceous', `level ${i}`);
+  assert.equal(eraOf(0), null);
+  assert.equal(eraOf(21), null);
+  const starts = [];
+  for (let i = 1; i <= 20; i++) if (isEraStart(i)) starts.push(i);
+  assert.deepEqual(starts, [1, 7, 14]);
+  for (const era of ERAS) {
+    assert.ok(STRINGS.en[era.nameKey] && STRINGS.ja[era.nameKey], `${era.nameKey} text`);
+    const vars = eraCssVars(era);
+    for (const k of ['--land', '--land-edge', '--sea', '--sea-line', '--dino-a', '--dino-b']) {
+      assert.ok(typeof vars[k] === 'string' && vars[k].length > 0, `${era.id} ${k}`);
+    }
+  }
+  assert.ok(eraCssVars(ERAS[2])['--flower'], 'Cretaceous has flowers');
+  assert.equal(t('en', 'eraTriassic'), 'Triassic');
+  assert.equal(t('ja', 'eraTriassic'), '三畳紀');
+});
+
+// ---- all clear ----
+test('all cleared / all perfect', () => {
+  const d = emptySave();
+  for (let i = 1; i <= 19; i++) recordClear(d, i, 1, 1);
+  assert.equal(allCleared(d, 20), false);
+  recordClear(d, 20, 9, 7);
+  assert.equal(allCleared(d, 20), true);
+  assert.equal(allPerfect(d, 20), false);
+  recordClear(d, 20, 7, 7);
+  assert.equal(allPerfect(d, 20), true);
+});
+
+// ---- sound ----
+function fakeAudio() {
+  const log = { made: 0, started: 0, stopped: 0 };
+  const param = () => ({
+    value: 0,
+    setValueAtTime() {}, exponentialRampToValueAtTime() {}, linearRampToValueAtTime() {}, cancelScheduledValues() {},
+  });
+  const node = () => ({
+    gain: param(), frequency: param(), Q: param(), type: '', buffer: null, loop: false,
+    connect() {}, start() { log.started++; }, stop() { log.stopped++; },
+  });
+  class Ctx {
+    constructor() {
+      log.made++;
+      this.currentTime = 0;
+      this.sampleRate = 8000;
+      this.state = 'suspended';
+      this.destination = {};
+    }
+    resume() { this.state = 'running'; }
+    createGain() { return node(); }
+    createOscillator() { return node(); }
+    createBiquadFilter() { return node(); }
+    createBufferSource() { return node(); }
+    createBuffer(ch, len) { const d = new Float32Array(len); return { getChannelData: () => d }; }
+  }
+  return { Ctx, log };
+}
+
+test('sound ON/OFF is saved; ON by default; broken value means ON', () => {
+  assert.equal(emptySave().sound, true);
+  const st = fakeStorage();
+  const d = loadSave(st);
+  assert.equal(d.sound, true);
+  d.sound = false;
+  writeSave(st, d);
+  assert.equal(loadSave(st).sound, false);
+  d.sound = true;
+  writeSave(st, d);
+  assert.equal(loadSave(st).sound, true);
+  assert.equal(loadSave(fakeStorage({ [SAVE_KEY]: '{"sound":"no"}' })).sound, true);
+});
+
+test('sound works without AudioContext (node) and never throws', () => {
+  assert.equal(typeof globalThis.AudioContext, 'undefined');
+  const s = new Sound();
+  assert.equal(s.available, false);
+  const calls = (x) => {
+    x.unlock();
+    x.setAmbient(true);
+    x.shift('r'); x.shift('c'); x.undo('r'); x.locked();
+    for (let i = 0; i < 8; i++) x.pathNote(i);
+    x.meet(); x.perfect(); x.click();
+    x.setEnabled(false); x.setEnabled(true);
+    x.setAmbient(false);
+  };
+  calls(s);
+  const broken = new Sound({ AudioCtor: function Broken() { throw new Error('no audio'); } });
+  calls(broken);
+  assert.equal(broken.ctx, null);
+});
+
+test('sound: nothing before the first tap, then plays; OFF also stops the waves', () => {
+  const { Ctx, log } = fakeAudio();
+  const s = new Sound({ AudioCtor: Ctx });
+  s.setAmbient(true);
+  s.shift('r');
+  assert.equal(log.made, 0, 'AudioContext made before a tap');
+  assert.equal(log.started, 0);
+  s.unlock(); // first tap
+  assert.equal(log.made, 1);
+  assert.equal(s.ctx.state, 'running');
+  assert.ok(s.ambient, 'ambient waves start on the play screen');
+  const before = log.started;
+  s.shift('c');
+  assert.ok(log.started > before, 'shift sound plays');
+  s.setEnabled(false);
+  assert.equal(s.ambient, null, 'ambient stops when OFF');
+  const off = log.started;
+  s.shift('r'); s.meet(); s.click();
+  assert.equal(log.started, off, 'no sound while OFF');
+  s.setEnabled(true);
+  assert.ok(s.ambient, 'ambient back when ON again');
+  s.unlock();
+  assert.equal(log.made, 1, 'one AudioContext only');
+  const offAtStart = new Sound({ enabled: false, AudioCtor: Ctx });
+  offAtStart.unlock();
+  assert.equal(offAtStart.ctx, null, 'OFF: no AudioContext on tap');
+  assert.ok(SOUND.master > 0 && SOUND.master <= 0.5, 'master volume is modest');
+  assert.ok(Math.abs(scaleFreq(0) - 523.25) < 0.01);
+  assert.ok(Math.abs(scaleFreq(7) - 1046.5) < 0.01, 'one octave up after 7 notes');
+  assert.ok(scaleFreq(2) > scaleFreq(1) && scaleFreq(1) > scaleFreq(0));
+});
+
 // ---- browser modules at least parse (the whole import graph is parsed
 // before evaluation, so only a SyntaxError means broken code here) ----
-for (const file of ['../src/main.js', '../src/view.js', '../src/input.js']) {
+for (const file of ['../src/main.js', '../src/view.js', '../src/input.js', '../src/sound.js', '../src/meet.js', '../src/eras.js']) {
   let err = null;
   try {
     await import(file);
