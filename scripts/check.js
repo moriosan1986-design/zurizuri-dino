@@ -256,5 +256,19 @@ test('URL parameters', () => {
   assert.equal(parseParams('?lang=fr', 20).lang, null);
 });
 
+// ---- browser modules at least parse (the whole import graph is parsed
+// before evaluation, so only a SyntaxError means broken code here) ----
+for (const file of ['../src/main.js', '../src/view.js', '../src/input.js']) {
+  let err = null;
+  try {
+    await import(file);
+  } catch (e) {
+    err = e;
+  }
+  test(`${file.slice(3)} parses`, () => {
+    assert.ok(!(err instanceof SyntaxError), err && err.message);
+  });
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
