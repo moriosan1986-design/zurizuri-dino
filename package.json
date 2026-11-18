@@ -1,0 +1,11 @@
+{
+  "name": "zurizuri-dino",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Dino Drift - a puzzle about shifting continents (GitHub Game Off 2026)",
+  "type": "module",
+  "scripts": {
+    "test": "node scripts/check.js"
+  },
+  "license": "MIT"
+}
