@@ -1,8 +1,68 @@
 // Board drawing: arrows / locks around the field, tiles, dinos, animations.
-// Placeholder art (colored land / sea per era, round dinos); real art comes later.
-import { LAYOUT, MEET } from './layout.js';
+// Land / sea are colored per era; the dinos are stickers (round fallback).
+import { LAYOUT, MEET, DINO_ART } from './layout.js';
 import { isLocked } from './board.js';
 import { meetSchedule, walkRoutes } from './meet.js';
+import { dinoArtUrl } from './eras.js';
+
+// A and B look at each other: B to the right of A (or the same column) ->
+// A faces right, B faces left; B to the left -> the other way round.
+// Positions are { c } (column, may be fractional), r is ignored.
+export function faceEachOther(a, b) {
+  return b.c < a.c ? { a: 'left', b: 'right' } : { a: 'right', b: 'left' };
+}
+
+// While walking: face the way of the step; up / down keeps the current facing.
+export function walkFacing(from, to, current) {
+  if (to.c > from.c) return 'right';
+  if (to.c < from.c) return 'left';
+  return current;
+}
+
+// One dino: <tag class="dino dino-a|b">
+//   shadow (stays on the ground), sprite (bobs / hops)
+//     > art (sticker, flipped for "left") > img, and round (the fallback dino).
+// When the sticker cannot load (or `art` is empty) the element gets `no-art`
+// and the round dino with two eyes is shown instead.
+// `doc` is a document (a stand-in in the Node checks).
+export function createDino(doc, side, art, opts = {}) {
+  const make = (tag, cls, parent) => {
+    const e = doc.createElement(tag);
+    e.className = cls;
+    if (parent) parent.appendChild(e);
+    return e;
+  };
+  const tag = opts.tag || 'div';
+  const d = make(tag, `dino dino-${side}`);
+  d.style.setProperty('--dino-w', DINO_ART.width);
+  d.style.setProperty('--dino-foot', DINO_ART.foot);
+  d.style.setProperty('--shadow-w', DINO_ART.shadowWidth);
+  d.style.setProperty('--shadow-h', DINO_ART.shadowHeight);
+  d.style.setProperty('--turn-ms', `${DINO_ART.turnMs}ms`);
+  make('span', 'dino-shadow', d);
+  const sprite = make('span', 'dino-sprite', d);
+  const round = make('span', 'dino-round', sprite);
+  make('span', 'eye left', round);
+  make('span', 'eye right', round);
+  const holder = make('span', 'dino-art', sprite);
+  if (!art) {
+    d.classList.add('no-art');
+  } else {
+    const img = make('img', 'dino-img', holder);
+    img.alt = '';
+    img.draggable = false;
+    img.decoding = 'async';
+    img.addEventListener('error', () => d.classList.add('no-art'));
+    img.src = dinoArtUrl(art);
+  }
+  setFacing(d, opts.facing || (side === 'b' ? 'left' : 'right'));
+  return d;
+}
+
+export function setFacing(d, facing) {
+  d.dataset.facing = facing;
+  d.classList.toggle('face-left', facing === 'left');
+}
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -56,13 +116,15 @@ function lockSvg() {
 }
 
 export class BoardView {
-  // handlers: { onArrow(move), onLocked(type, index) }, t(key, vars)
-  constructor(root, game, handlers, t) {
+  // handlers: { onArrow(move), onLocked(type, index) }, t(key, vars),
+  // art: { a, b } sticker names (round dinos when missing).
+  constructor(root, game, handlers, t, art = {}) {
     this.root = root;
     this.game = game;
     this.n = game.n;
     this.handlers = handlers;
     this.t = t;
+    this.art = art;
     this.unit = 48;
     this.arrows = new Map(); // "r1+" -> button
     this.locks = new Map(); // "r1" -> [buttons]
@@ -114,7 +176,9 @@ export class BoardView {
     this.tileLayer = el('div', 'layer tiles', this.field);
     this.lockLayer = el('div', 'layer lockcells', this.field);
     this.pathLayer = el('div', 'layer paths', this.field);
-    this.dinoLayer = el('div', 'layer dinos', this.field);
+    // Dinos (and the heart) sit over the field but outside it, so a sticker
+    // that reaches past the board edge is not clipped.
+    this.dinoLayer = el('div', 'layer dinos', this.root);
 
     // Rocky frame on every cell of a locked row / column (static).
     this.lockCells = [];
@@ -132,11 +196,11 @@ export class BoardView {
     }
 
     this.dinos = {};
+    const facing = faceEachOther(puzzle.a, puzzle.b);
     for (const [name, pos] of [['a', puzzle.a], ['b', puzzle.b]]) {
-      const d = el('div', `dino dino-${name}`, this.dinoLayer);
+      const d = createDino(document, name, this.art[name], { facing: facing[name] });
       place(d, pos.r, pos.c);
-      el('span', 'eye left', d);
-      el('span', 'eye right', d);
+      this.dinoLayer.appendChild(d);
       this.dinos[name] = d;
     }
     this.renderTiles();
@@ -387,6 +451,15 @@ export class BoardView {
       d.style.setProperty('--oy', oy);
       d.classList.add('moving');
       d.classList.toggle('walking', walking);
+      // Face the way of the step just taken.
+      if (walking && idx > 0) setFacing(d, walkFacing(route[idx - 1], p, d.dataset.facing));
+    }
+    if (!walking) {
+      // Arrived: look at each other (from where they actually stand).
+      const at = (d) => ({ c: Number(d.style.getPropertyValue('--c')) + Number(d.style.getPropertyValue('--ox')) });
+      const f = faceEachOther(at(this.dinos.a), at(this.dinos.b));
+      setFacing(this.dinos.a, f.a);
+      setFacing(this.dinos.b, f.b);
     }
   }
 

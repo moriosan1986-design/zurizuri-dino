@@ -106,6 +106,7 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
 .title-art .dino {
   position: relative;
   inset: auto;
+  flex: none;
   width: min(12vh, 72px);
   height: min(12vh, 72px);
   z-index: 1;
@@ -204,7 +205,7 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   height: calc((var(--n) + 2) * var(--u));
   flex: none;
 }
-.slot, .field .tile, .lockcell, .pathcell, .field .dino {
+.slot, .field .tile, .lockcell, .pathcell, .board .dino {
   position: absolute;
   left: calc(var(--c) * var(--u));
   top: calc(var(--r) * var(--u));
@@ -250,13 +251,23 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   cursor: grab;
 }
 .field .layer { position: absolute; inset: 0; pointer-events: none; }
+/* Dinos and the heart: over the field, not clipped by it. */
+.board > .layer.dinos {
+  position: absolute;
+  left: var(--u);
+  top: var(--u);
+  width: calc(var(--n) * var(--u));
+  height: calc(var(--n) * var(--u));
+  pointer-events: none;
+}
+/* Land: a soft white rim and round corners, like the sticker edges. */
 .field .tile::before {
   content: "";
   position: absolute;
   inset: 4%;
   background: var(--land);
-  border-radius: 22%;
-  box-shadow: inset 0 -3px 0 var(--land-edge);
+  border-radius: 28%;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.25), inset 0 -3px 0 var(--land-edge);
 }
 .lockcell {
   border: max(3px, calc(var(--u) * 0.07)) solid var(--rock);
@@ -265,7 +276,7 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   opacity: 0.85;
 }
 .pathcell {
-  border-radius: 22%;
+  border-radius: 28%;
   background: var(--glow);
   opacity: 0.7;
   box-shadow: 0 0 calc(var(--u) * 0.18) rgba(255, 224, 102, 0.85);
@@ -274,7 +285,7 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
 /* Path wave: each path cell (tile, glow, dino on it) goes up and back down. */
 .pathcell.wave { animation: path-wave var(--lift-ms, 180ms) ease-out; }
 .field .tile.lift,
-.field .dino.lift { animation: lift var(--lift-ms, 180ms) ease-in-out; }
+.board .dino.lift { animation: lift var(--lift-ms, 180ms) ease-in-out; }
 /* Decisive snap: the whole board nudges once in the shift direction. */
 .board.bump { animation: bump var(--bump-ms, 120ms) ease-out; }
 /* Confetti ("perfect" only): small squares falling over the board. */
@@ -296,21 +307,22 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   animation-timing-function: cubic-bezier(0.25, 0.4, 0.55, 1);
   animation-fill-mode: both;
 }
-.field .dino {
+.board .dino {
   pointer-events: none;
   left: calc((var(--c) + var(--ox, 0)) * var(--u));
   top: calc((var(--r) + var(--oy, 0)) * var(--u));
 }
-.field .dino.moving { transition: left var(--walk-ms, 180ms) linear, top var(--walk-ms, 180ms) linear; }
-.field .dino.walking { animation: bob var(--walk-ms, 180ms) ease-in-out infinite; }
-.field .dino.jump { animation: hop var(--jump-ms, 420ms) ease-out 1; }
+.board .dino.moving { transition: left var(--walk-ms, 180ms) linear, top var(--walk-ms, 180ms) linear; }
+/* Walking bob and the hop move the sticker only; the shadow stays on the ground. */
+.board .dino.walking .dino-sprite { animation: bob var(--walk-ms, 180ms) ease-in-out infinite; }
+.board .dino.jump .dino-sprite { animation: hop var(--jump-ms, 420ms) ease-out 1; }
 .pathcell.still { animation: none; }
 
 /* heart over the two dinos when they meet */
-.field .heart {
+.board .heart {
   position: absolute;
   left: calc(var(--c) * var(--u));
-  top: calc((var(--r) - 0.62) * var(--u));
+  top: calc((var(--r) - 0.78) * var(--u)); /* just above the stickers */
   width: var(--u);
   height: var(--u);
   display: flex;
@@ -319,15 +331,15 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   pointer-events: none;
   animation: heart-pop 0.45s ease-out;
 }
-.field .heart.still { animation: none; }
-.field .heart svg { width: 42%; height: 42%; fill: #ff5d7a; stroke: #fff; stroke-width: 1.6; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.3)); }
+.board .heart.still { animation: none; }
+.board .heart svg { width: 42%; height: 42%; fill: #ff5d7a; stroke: #fff; stroke-width: 1.6; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.3)); }
 
 /* Cretaceous: small flower dots on the land */
 .era-cretaceous .field .tile::after {
   content: "";
   position: absolute;
   inset: 4%;
-  border-radius: 22%;
+  border-radius: 28%;
   background-image:
     radial-gradient(circle at 28% 30%, var(--flower) 0 5%, transparent 6%),
     radial-gradient(circle at 70% 58%, var(--flower) 0 5%, transparent 6%),
@@ -335,11 +347,52 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   pointer-events: none;
 }
 
-/* dinos (placeholder): colored circle with two eyes */
+/* dinos: a sticker (src/layout.js DINO_ART) standing on an oval shadow.
+   The element is one cell; the sticker is a bit wider and its bottom edge
+   sits --dino-foot above the cell's bottom. Stickers face right; "left" flips. */
 .dino {
   display: block;
 }
-.dino::before {
+.dino > .dino-shadow {
+  position: absolute;
+  left: calc((1 - var(--shadow-w, 0.7)) * 50%);
+  width: calc(var(--shadow-w, 0.7) * 100%);
+  bottom: calc((var(--dino-foot, 0.12) - var(--shadow-h, 0.16) / 2) * 100%);
+  height: calc(var(--shadow-h, 0.16) * 100%);
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.12) 70%, transparent);
+}
+.dino > .dino-sprite {
+  position: absolute;
+  inset: 0;
+}
+.dino .dino-art {
+  position: absolute;
+  left: calc((1 - var(--dino-w, 1.15)) * 50%);
+  width: calc(var(--dino-w, 1.15) * 100%);
+  height: calc(var(--dino-w, 1.15) * 100%);
+  bottom: calc(var(--dino-foot, 0.12) * 100%);
+  transition: transform var(--turn-ms, 120ms) ease-out;
+}
+.dino.face-left .dino-art { transform: scaleX(-1); }
+.dino .dino-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+.dino.no-art .dino-art { display: none; }
+
+/* Fallback when the sticker cannot load: colored circle with two eyes. */
+.dino .dino-round {
+  display: none;
+  position: absolute;
+  inset: 0;
+}
+.dino.no-art .dino-round { display: block; }
+.dino .dino-round::before {
   content: "";
   position: absolute;
   inset: 16%;
@@ -347,7 +400,8 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   background: var(--dino-a);
   box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.18), 0 2px 3px rgba(0, 0, 0, 0.25);
 }
-.dino-b::before { background: var(--dino-b); }
+.dino-b .dino-round::before { background: var(--dino-b); }
+.dino.no-art > .dino-shadow { display: none; }
 .dino .eye {
   position: absolute;
   top: 36%;
@@ -547,6 +601,19 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   font-size: 18px;
 }
 .era-group h3 .era-range { font-size: 14px; font-weight: 600; opacity: 0.7; }
+/* the era's two dinos, small, facing each other */
+.era-group h3 .era-dinos {
+  align-self: flex-end;
+  display: flex;
+  gap: 2px;
+  margin-left: 2px;
+}
+.era-group h3 .era-dinos .dino {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 30px;
+}
 .era-group h3::before {
   content: "";
   align-self: center;
@@ -609,7 +676,8 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   .era-intro { animation: none; }
   .clear-crown.drop .crown { animation: none; }
   .clear-perfect { animation: none; }
-  .board.bump, .pathcell.wave, .field .tile.lift, .field .dino.lift { animation: none; }
+  .board.bump, .pathcell.wave, .field .tile.lift, .board .dino.lift { animation: none; }
+  .dino .dino-art { transition: none; }
   .board .confetti { display: none; }
   .ending-text, .ending-perfect, .ending .menu { animation: none; }
 }

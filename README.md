@@ -35,13 +35,17 @@ settings, only the path lights up.
 
 ### Eras
 
-The levels are grouped into three eras, each with its own colours:
+The levels are grouped into three eras, each with its own colours and its own
+pair of dinos (A / B):
 
-| Era | Levels | Look |
-|---|---|---|
-| Triassic (三畳紀) | 1–6 | red-brown land, deep blue-green sea — the continents are still joined |
-| Jurassic (ジュラ紀) | 7–13 | dark green land, blue sea |
-| Cretaceous (白亜紀) | 14–20 | bright green land with flowers, light blue sea |
+| Era | Levels | Look | Dinos |
+|---|---|---|---|
+| Triassic (三畳紀) | 1–6 | red-brown land, deep blue-green sea — the continents are still joined | Coelophysis / Plateosaurus |
+| Jurassic (ジュラ紀) | 7–13 | dark green land, blue sea | Stegosaurus / Brachiosaurus |
+| Cretaceous (白亜紀) | 14–20 | bright green land with flowers, light blue sea | Triceratops / T. rex |
+
+The two dinos always face each other. If a sticker image cannot be loaded, a
+simple round dino is drawn instead.
 
 The era's name is shown briefly when its first level opens. After all 20 levels
 are cleared, one last screen follows.
@@ -101,6 +105,7 @@ Progress is saved in `localStorage` under the key `zurizuri-dino:v1`.
 - Design and direction: Rakko & Manabu (ラッコとまなぶ)
 - Code: written with Claude (Anthropic) from the author's design notes; reviewed and play-tested by the author
 - Levels: generated and verified by an exhaustive solver, then chosen by hand
+- Art: dinosaur stickers generated with Google Gemini, then cut out and resized by hand-written scripts
 - Sound: synthesized at run time with the Web Audio API; no recorded samples
 - Made for GitHub Game Off 2026 (theme: SHIFT)
 

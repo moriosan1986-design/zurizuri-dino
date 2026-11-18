@@ -28,6 +28,16 @@ export const LAYOUT = {
   demoEndingDelayMs: 1800, // ?demo=1: wait on the clear panel before the ending
 };
 
+// Dino stickers (assets/dinos/*.webp, 512x512, facing right, feet near the bottom).
+// The art is wide and low, so it is drawn a bit wider than one cell.
+export const DINO_ART = {
+  width: 1.15, // sticker width (and height, it is square) in cells
+  foot: 0.12, // the sticker's bottom edge sits this far above the cell's bottom (cells)
+  shadowWidth: 0.7, // oval shadow under the feet (cells)
+  shadowHeight: 0.16,
+  turnMs: 120, // turning around (left <-> right) while walking
+};
+
 // The meeting show after a clear (about 2.5 s in total for a typical path).
 export const MEET = {
   pathStepMs: 45, // 1. path cells lift and light one by one (a wave), A side first
