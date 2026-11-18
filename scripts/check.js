@@ -5,7 +5,7 @@ import {
   legalMoves, shiftCells, isConnected, findPath,
 } from '../src/board.js';
 import { solve } from '../src/solver.js';
-import { Game } from '../src/game.js';
+import { Game, rewindTiming } from '../src/game.js';
 import { LEVELS } from '../src/levels.js';
 import {
   SAVE_KEY, loadSave, writeSave, recordClear, emptySave, clearSave, continueLevel,
@@ -13,7 +13,7 @@ import {
 } from '../src/storage.js';
 import { STRINGS, LANGS, t, detectLang } from '../src/i18n.js';
 import { parseParams } from '../src/params.js';
-import { meetPath, meetStops, walkRoutes, meetSchedule } from '../src/meet.js';
+import { meetPath, meetStops, walkRoutes, meetSchedule, decisiveSchedule } from '../src/meet.js';
 import { ERAS, eraOf, isEraStart, eraCssVars } from '../src/eras.js';
 import { Sound, SOUND, scaleFreq } from '../src/sound.js';
 import { LAYOUT, MEET } from '../src/layout.js';
@@ -358,7 +358,118 @@ test('shift easing overshoots a little, within the limit', () => {
   }
   assert.ok(maxY > 1, 'no overshoot');
   assert.ok(maxY <= 1 + LAYOUT.maxOvershoot, `overshoot ${(maxY - 1) * 100}%`);
-  assert.equal(LAYOUT.animMs, 150);
+  assert.equal(LAYOUT.animMs, 120);
+});
+
+// Cubic-bezier easing sampled by time: returns [{ x (time), y (progress) }].
+function sampleEase([x1, y1, x2, y2]) {
+  const bez = (p1, p2, u) => 3 * (1 - u) * (1 - u) * u * p1 + 3 * (1 - u) * u * u * p2 + u * u * u;
+  const pts = [];
+  for (let k = 0; k <= 2000; k++) {
+    const u = k / 2000;
+    pts.push({ x: bez(x1, x2, u), y: bez(y1, y2, u) });
+  }
+  return pts;
+}
+
+test('decisive move: slower, slow first 60% then snaps, overshoot within 4%', () => {
+  assert.equal(LAYOUT.decisiveMs, 260);
+  assert.ok(LAYOUT.decisiveMs > LAYOUT.animMs);
+  const pts = sampleEase(LAYOUT.decisiveEase);
+  for (let k = 1; k < pts.length; k++) assert.ok(pts[k].x >= pts[k - 1].x - 1e-12, 'time goes backwards');
+  const maxY = Math.max(...pts.map((p) => p.y));
+  assert.ok(maxY <= 1 + LAYOUT.maxOvershoot, `overshoot ${((maxY - 1) * 100).toFixed(2)}%`);
+  assert.ok(LAYOUT.maxOvershoot <= 0.04);
+  const at = pts.find((p) => p.x >= LAYOUT.decisiveSlowPart);
+  assert.ok(at.y <= LAYOUT.decisiveSlowMax, `progress ${at.y.toFixed(2)} at ${LAYOUT.decisiveSlowPart * 100}% of the time`);
+  const d = decisiveSchedule(false);
+  assert.equal(d.slideMs, LAYOUT.decisiveMs);
+  assert.equal(d.bump, LAYOUT.decisiveMs, 'board nudges when it snaps');
+  assert.equal(d.show - d.slideMs, LAYOUT.decisivePauseMs);
+  assert.equal(LAYOUT.decisivePauseMs, 150);
+  assert.equal(LAYOUT.bumpPx, 4);
+  assert.equal(LAYOUT.bumpMs, 120);
+  assert.ok(SOUND.snap > SOUND.shift, '"gachi" is a little louder than the shift sound');
+});
+
+LEVELS.forEach((lv, i) => {
+  test(`level ${i + 1}: only the last move of the sample answer is decisive`, () => {
+    const g = new Game(lv.board);
+    const sol = parseSolution(lv.solution);
+    sol.forEach((mv, k) => {
+      const before = g.cells.slice();
+      const decisive = g.wouldClear(mv);
+      assert.deepEqual(g.cells, before, 'judging moved the board');
+      assert.equal(g.moves, k, 'judging changed the count');
+      assert.equal(decisive, k === sol.length - 1, `move ${k + 1} (${formatMove(mv)}) decisive = ${decisive}`);
+      g.shift(mv);
+    });
+    // a locked move is never decisive
+    const locked = { type: 'r', index: g.puzzle.a.r, dir: 1 };
+    assert.equal(new Game(lv.board).wouldClear(locked), false);
+  });
+});
+
+test('path wave: 2..12 cells always finish within 500 ms, rising notes one per cell', () => {
+  assert.equal(MEET.pathMaxMs, 500);
+  for (let len = 2; len <= 12; len++) {
+    for (const reduced of [false, true]) {
+      const s = meetSchedule(len, { reduced });
+      assert.equal(s.light.length, len);
+      const end = s.light[len - 1] + MEET.pathLiftMs;
+      assert.ok(end <= 500, `len ${len}: wave takes ${end} ms`);
+      assert.equal(s.pathMs, end);
+      for (let k = 1; k < len; k++) assert.ok(s.light[k] > s.light[k - 1], 'cells go A -> B in order');
+    }
+    if (len <= 7) assert.equal(meetSchedule(len).stepMs, MEET.pathStepMs, `len ${len}: normal step`);
+  }
+  assert.equal(MEET.pathStepMs, 45);
+  assert.equal(MEET.pathLiftPx, 6);
+  assert.equal(MEET.walkStepMs, 150);
+});
+
+test('perfect only: confetti and fanfare are scheduled; reduced motion drops nudge / wave / confetti', () => {
+  for (let len = 2; len <= 12; len++) {
+    const plain = meetSchedule(len, { perfect: false });
+    assert.equal(plain.confetti, null, 'confetti on a non-perfect clear');
+    assert.equal(plain.fanfare, null, 'fanfare on a non-perfect clear');
+    const p = meetSchedule(len, { perfect: true });
+    assert.equal(typeof p.confetti, 'number');
+    assert.equal(typeof p.fanfare, 'number');
+    assert.ok(p.fanfare > p.meet, 'fanfare after the meeting notes');
+    assert.equal(p.panel, plain.panel, 'perfect does not change the show length');
+    assert.equal(p.lift, true);
+    const r = meetSchedule(len, { perfect: true, reduced: true });
+    assert.equal(r.lift, false, 'wave with reduced motion');
+    assert.equal(r.confetti, null, 'confetti with reduced motion');
+    assert.equal(typeof r.fanfare, 'number', 'fanfare still plays with reduced motion');
+    assert.equal(meetSchedule(len, { perfect: false, reduced: true }).fanfare, null);
+  }
+  assert.equal(decisiveSchedule(true).bump, null, 'board nudge with reduced motion');
+  assert.equal(typeof decisiveSchedule(true).snap, 'number', '"gachi" still plays with reduced motion');
+  assert.equal(MEET.confettiCount, 40);
+  assert.equal(MEET.confettiMs, 1200);
+  assert.ok(MEET.confettiMaxDelayMs < MEET.confettiMs);
+});
+
+test('restart winds back: board and count as at the start, within 400 ms for 1 / 5 / 30 moves', () => {
+  const lv = LEVELS[19];
+  for (const count of [1, 5, 30]) {
+    const g = new Game(lv.board);
+    const start = g.cells.slice();
+    const moves = legalMoves(g.puzzle);
+    for (let k = 0; k < count; k++) g.shift(moves[(k * 7 + 3) % moves.length]);
+    assert.equal(g.moves, count);
+    const { stepMs, totalMs } = rewindTiming(g.moves);
+    assert.ok(stepMs > 0 && stepMs <= LAYOUT.rewindStepMs);
+    assert.ok(totalMs <= 400, `${count} moves: ${totalMs} ms`);
+    // the same as main.js: one undo per step
+    for (let k = 0; k < count; k++) assert.ok(g.undo());
+    assert.equal(g.moves, 0);
+    assert.deepEqual(g.cells, start);
+  }
+  assert.equal(rewindTiming(1).stepMs, 40);
+  assert.equal(rewindTiming(0).totalMs, 0);
 });
 
 // ---- eras ----
@@ -447,8 +558,9 @@ test('sound works without AudioContext (node) and never throws', () => {
     x.unlock();
     x.setAmbient(true);
     x.shift('r'); x.shift('c'); x.undo('r'); x.locked();
+    x.snap('r'); x.snap('c'); x.rewind('r');
     for (let i = 0; i < 8; i++) x.pathNote(i);
-    x.meet(); x.perfect(); x.click();
+    x.meet(); x.fanfare(); x.click();
     x.setEnabled(false); x.setEnabled(true);
     x.setAmbient(false);
   };
@@ -476,6 +588,7 @@ test('sound: nothing before the first tap, then plays; OFF also stops the waves'
   assert.equal(s.ambient, null, 'ambient stops when OFF');
   const off = log.started;
   s.shift('r'); s.meet(); s.click();
+  s.snap('r'); s.fanfare(); s.rewind('c');
   assert.equal(log.started, off, 'no sound while OFF');
   s.setEnabled(true);
   assert.ok(s.ambient, 'ambient back when ON again');

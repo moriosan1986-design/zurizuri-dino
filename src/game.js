@@ -1,5 +1,14 @@
 // Play state for one level: current cells, move history, undo / restart.
-import { parseBoard, canShift, shiftCells, invertMove, findPath } from './board.js';
+import { parseBoard, canShift, shiftCells, invertMove, findPath, isConnected } from './board.js';
+import { LAYOUT } from './layout.js';
+
+// Restart winds the moves back one by one: gap between two of them and the
+// total time. Many moves step faster so the total stays within rewindMaxMs.
+export function rewindTiming(count) {
+  if (count <= 0) return { stepMs: 0, totalMs: 0 };
+  const stepMs = Math.min(LAYOUT.rewindStepMs, Math.floor(LAYOUT.rewindMaxMs / count));
+  return { stepMs, totalMs: stepMs * count };
+}
 
 export class Game {
   constructor(boardText) {
@@ -11,6 +20,14 @@ export class Game {
 
   get moves() {
     return this.history.length;
+  }
+
+  // True when `move` is allowed and connects A and B (the decisive move).
+  // Worked out before moving, on a copy of the cells.
+  wouldClear(move) {
+    if (!canShift(this.puzzle, move)) return false;
+    if (this.isCleared()) return false;
+    return isConnected(shiftCells(this.cells, this.n, move), this.n, this.puzzle.a, this.puzzle.b);
   }
 
   // Returns true when the shift happened, false when the line is locked.

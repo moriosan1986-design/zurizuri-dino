@@ -1,6 +1,7 @@
 // Dino Drift / ずりずりダイノ — app entry: screens, play loop, saving.
 import { LEVELS, LEVEL_COUNT } from './levels.js';
-import { Game } from './game.js';
+import { Game, rewindTiming } from './game.js';
+import { decisiveSchedule } from './meet.js';
 import { isLocked, parseSolution } from './board.js';
 import { BoardView } from './view.js';
 import { attachDrag, attachKeys } from './input.js';
@@ -255,15 +256,39 @@ function startLevel(levelNo, opts = {}) {
   }
   state.enqueue = enqueue;
 
+  // Restart: wind the moves back one by one (each an undo), quickly.
+  function rewind() {
+    const steps = game.moves;
+    const { stepMs, totalMs } = rewindTiming(steps);
+    state.busy = true;
+    for (let k = 0; k < steps; k++) {
+      later(() => {
+        const inv = game.undo();
+        if (!inv) return;
+        view.animate(inv, { ms: stepMs });
+        sound.rewind(inv.type);
+        updateHud();
+      }, k * stepMs);
+    }
+    later(() => {
+      state.busy = false;
+      pump();
+    }, totalMs);
+  }
+
   function pump() {
     while (!state.busy && !state.cleared && state.queue.length) {
       const act = state.queue.shift();
       let anim = null;
+      let decisive = false;
       if (act.kind === 'shift') {
+        // Decided before moving: does this move connect the two dinos?
+        decisive = game.wouldClear(act.move);
         if (game.shift(act.move)) {
           anim = act.move;
-          sound.shift(anim.type);
+          if (!decisive) sound.shift(anim.type);
         } else {
+          decisive = false;
           lockedFeedback(act.move.type, act.move.index);
         }
       } else if (act.kind === 'undo') {
@@ -272,9 +297,23 @@ function startLevel(levelNo, opts = {}) {
         if (anim) sound.undo(anim.type);
       } else if (act.kind === 'restart') {
         if (game.moves > 0) {
-          game.restart();
-          view.renderTiles();
+          rewind();
+          return;
         }
+      }
+      if (decisive) {
+        // The clearing move: slow then snap, "gachi", board nudge, short pause.
+        // Inputs stop here; the meeting show starts after the pause.
+        state.cleared = true;
+        state.queue.length = 0;
+        const reduced = reducedMotion();
+        const ds = decisiveSchedule(reduced);
+        updateHud();
+        view.animate(anim, { decisive: true, reduced });
+        const type = anim.type;
+        later(() => sound.snap(type), ds.snap);
+        later(onClear, ds.show);
+        return;
       }
       updateHud();
       if (anim) {
@@ -307,8 +346,10 @@ function startLevel(levelNo, opts = {}) {
     let skipped = false;
     const meetShow = view.playMeet(game.path(), {
       reduced: reducedMotion(),
+      perfect,
       onNote: (i) => sound.pathNote(i),
       onMeet: () => { meetPlayed = true; sound.meet(); },
+      onFanfare: () => sound.fanfare(),
     });
     state.meet = meetShow;
     const skipTap = (e) => {
@@ -322,7 +363,8 @@ function startLevel(levelNo, opts = {}) {
     state.meet = null;
     if (!state.alive) return;
     if (!meetPlayed) sound.meet();
-    if (perfect) later(() => sound.perfect(), meetPlayed ? 0 : 260);
+    // Fanfare after the two meeting notes, unless the show already played it.
+    if (perfect && !meetShow.fanfarePlayed()) later(() => sound.fanfare(), MEET.fanfareDelayMs);
     showClearPanel(moves, perfect, ending, skipped);
   }
 
@@ -346,6 +388,7 @@ function startLevel(levelNo, opts = {}) {
       ]),
     ]);
     card.style.setProperty('--crown-ms', `${MEET.crownDropMs}ms`);
+    card.style.setProperty('--bounce-ms', `${MEET.perfectBounceMs}ms`);
     panel.appendChild(card);
     panel.classList.remove('hidden');
     // After a skip tap, ignore the rest of that tap so it cannot hit a button.
