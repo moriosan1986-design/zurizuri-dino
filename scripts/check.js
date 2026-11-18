@@ -14,9 +14,11 @@ import {
 import { STRINGS, LANGS, t, detectLang } from '../src/i18n.js';
 import { parseParams } from '../src/params.js';
 import { meetPath, meetStops, walkRoutes, meetSchedule, decisiveSchedule } from '../src/meet.js';
-import { ERAS, eraOf, isEraStart, eraCssVars } from '../src/eras.js';
+import { ERAS, eraOf, isEraStart, eraCssVars, dinoArtUrl } from '../src/eras.js';
 import { Sound, SOUND, scaleFreq } from '../src/sound.js';
-import { LAYOUT, MEET } from '../src/layout.js';
+import { LAYOUT, MEET, DINO_ART } from '../src/layout.js';
+import { faceEachOther, walkFacing, createDino, setFacing } from '../src/view.js';
+import { existsSync, readFileSync } from 'node:fs';
 
 let passed = 0;
 let failed = 0;
@@ -493,6 +495,115 @@ test('eras: levels 1-6 Triassic, 7-13 Jurassic, 14-20 Cretaceous', () => {
   assert.ok(eraCssVars(ERAS[2])['--flower'], 'Cretaceous has flowers');
   assert.equal(t('en', 'eraTriassic'), 'Triassic');
   assert.equal(t('ja', 'eraTriassic'), '三畳紀');
+});
+
+// ---- dino art ----
+test('every era has dino A / B stickers that exist in assets/dinos/', () => {
+  const names = [];
+  for (const era of ERAS) {
+    for (const k of ['dinoA', 'dinoB']) {
+      const name = era[k];
+      assert.ok(typeof name === 'string' && /^[a-z]+$/.test(name), `${era.id}.${k} = ${name}`);
+      const url = dinoArtUrl(name);
+      assert.equal(url, `assets/dinos/${name}.webp`);
+      assert.ok(existsSync(new URL(`../${url}`, import.meta.url)), `${url} is missing`);
+      assert.match(era.colors[k], /^#[0-9a-f]{6}$/, `${era.id} colors.${k}`);
+      names.push(name);
+    }
+  }
+  assert.equal(new Set(names).size, 6, 'six different dinos');
+  assert.deepEqual(ERAS.map((e) => [e.dinoA, e.dinoB]), [
+    ['coelophysis', 'plateosaurus'], ['stegosaurus', 'brachiosaurus'], ['triceratops', 'trex'],
+  ]);
+  assert.ok(DINO_ART.width > 1 && DINO_ART.width < 1.5, 'sticker a bit wider than a cell');
+  assert.ok(DINO_ART.foot > 0 && DINO_ART.foot < 0.3);
+});
+
+test('dinos face each other: B right of / left of / in the same column as A', () => {
+  assert.deepEqual(faceEachOther({ r: 0, c: 0 }, { r: 3, c: 3 }), { a: 'right', b: 'left' });
+  assert.deepEqual(faceEachOther({ r: 2, c: 3 }, { r: 0, c: 1 }), { a: 'left', b: 'right' });
+  assert.deepEqual(faceEachOther({ r: 0, c: 2 }, { r: 3, c: 2 }), { a: 'right', b: 'left' });
+  assert.deepEqual(faceEachOther({ r: 3, c: 2 }, { r: 0, c: 2 }), { a: 'right', b: 'left' });
+  // shared meeting cell, pushed apart sideways (fractional columns)
+  assert.deepEqual(faceEachOther({ c: 2.24 }, { c: 1.76 }), { a: 'left', b: 'right' });
+  // every level's start: A looks toward B and B toward A
+  for (const lv of LEVELS) {
+    const p = parseBoard(lv.board);
+    const f = faceEachOther(p.a, p.b);
+    if (p.b.c > p.a.c) assert.deepEqual(f, { a: 'right', b: 'left' });
+    else if (p.b.c < p.a.c) assert.deepEqual(f, { a: 'left', b: 'right' });
+    else assert.deepEqual(f, { a: 'right', b: 'left' });
+  }
+  // walking: face the way of the step; up / down keeps the facing
+  assert.equal(walkFacing({ r: 0, c: 0 }, { r: 0, c: 1 }, 'left'), 'right');
+  assert.equal(walkFacing({ r: 0, c: 1 }, { r: 0, c: 0 }, 'right'), 'left');
+  assert.equal(walkFacing({ r: 0, c: 1 }, { r: 1, c: 1 }, 'left'), 'left');
+  assert.equal(walkFacing({ r: 1, c: 1 }, { r: 0, c: 1 }, 'right'), 'right');
+});
+
+// Minimal stand-in for document / elements (enough for createDino).
+function fakeDocument() {
+  class FakeEl {
+    constructor(tag) {
+      this.tagName = tag.toUpperCase();
+      this.className = '';
+      this.children = [];
+      this.dataset = {};
+      this.listeners = {};
+      const vars = {};
+      this.style = { setProperty: (k, v) => { vars[k] = String(v); }, getPropertyValue: (k) => vars[k] || '' };
+      const self = this;
+      this.classList = {
+        add: (c) => { if (!self.has(c)) self.className = `${self.className} ${c}`.trim(); },
+        remove: (c) => { self.className = self.className.split(/\s+/).filter((x) => x && x !== c).join(' '); },
+        toggle: (c, on) => { if (on === undefined ? !self.has(c) : on) self.classList.add(c); else self.classList.remove(c); },
+        contains: (c) => self.has(c),
+      };
+    }
+    has(c) { return this.className.split(/\s+/).includes(c); }
+    appendChild(e) { this.children.push(e); return e; }
+    addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+    fire(type) { for (const fn of this.listeners[type] || []) fn({ type }); }
+    find(cls) {
+      for (const ch of this.children) {
+        if (ch.has(cls)) return ch;
+        const deep = ch.find(cls);
+        if (deep) return deep;
+      }
+      return null;
+    }
+  }
+  return { createElement: (tag) => new FakeEl(tag) };
+}
+
+test('dino sticker: falls back to the round dino when the art cannot load', () => {
+  const doc = fakeDocument();
+  const d = createDino(doc, 'a', 'trex', { facing: 'left' });
+  assert.ok(d.has('dino') && d.has('dino-a'));
+  const img = d.find('dino-img');
+  assert.ok(img, 'no <img>');
+  assert.equal(img.tagName, 'IMG');
+  assert.equal(img.src, 'assets/dinos/trex.webp');
+  assert.ok(d.find('dino-shadow'), 'no shadow under the feet');
+  assert.equal(d.has('face-left'), true);
+  assert.equal(d.has('no-art'), false, 'fallback before any error');
+  img.fire('error');
+  assert.equal(d.has('no-art'), true, 'fallback after a load error');
+  const round = d.find('dino-round');
+  assert.ok(round, 'no round dino');
+  assert.equal(round.children.filter((e) => e.has('eye')).length, 2, 'round dino has two eyes');
+  // no sticker name at all: round dino right away
+  const none = createDino(doc, 'b', null);
+  assert.equal(none.has('no-art'), true);
+  assert.equal(none.find('dino-img'), null);
+  assert.equal(none.has('face-left'), true, 'B faces left by default');
+  // facing can change (walking)
+  setFacing(d, 'right');
+  assert.equal(d.has('face-left'), false);
+  assert.equal(d.dataset.facing, 'right');
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(css.includes('.dino.no-art .dino-round { display: block; }'), 'style.css shows the round dino on no-art');
+  assert.ok(css.includes('.dino.no-art .dino-art { display: none; }'), 'style.css hides the broken sticker');
 });
 
 // ---- all clear ----

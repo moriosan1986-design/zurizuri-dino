@@ -1,18 +1,22 @@
-// The three eras the 20 levels are grouped into, with their placeholder colors.
+// The three eras the 20 levels are grouped into, with their colors and dinos.
 // Level data is not touched; the era only changes the look.
+// dinoA / dinoB: sticker names in assets/dinos/<name>.webp (A = board `A`, B = board `B`).
+// colors.dinoA / dinoB: the main color of each sticker (confetti, round fallback dino).
 export const ERAS = [
   {
     id: 'triassic',
     nameKey: 'eraTriassic',
     first: 1,
     last: 6,
+    dinoA: 'coelophysis',
+    dinoB: 'plateosaurus',
     colors: {
       land: '#b5643c', // red-brown
       landEdge: '#86452a',
       sea: '#1f6b6b', // deep blue-green
       seaLine: 'rgba(255, 255, 255, 0.12)',
-      dinoA: '#e8b33a',
-      dinoB: '#5fa8a0',
+      dinoA: '#f08a3c', // orange
+      dinoB: '#a98ad6', // purple
       flower: null,
     },
   },
@@ -21,13 +25,15 @@ export const ERAS = [
     nameKey: 'eraJurassic',
     first: 7,
     last: 13,
+    dinoA: 'stegosaurus',
+    dinoB: 'brachiosaurus',
     colors: {
       land: '#2f7d3a', // dark green
       landEdge: '#1f5a28',
       sea: '#2f74c4', // blue
       seaLine: 'rgba(255, 255, 255, 0.14)',
-      dinoA: '#f08a3c',
-      dinoB: '#a77ad9',
+      dinoA: '#7fb35a', // green
+      dinoB: '#86bfe6', // light blue
       flower: null,
     },
   },
@@ -36,17 +42,24 @@ export const ERAS = [
     nameKey: 'eraCretaceous',
     first: 14,
     last: 20,
+    dinoA: 'triceratops',
+    dinoB: 'trex',
     colors: {
       land: '#7ccf5a', // light green with flower dots
       landEdge: '#55a33b',
       sea: '#4fb3ea', // light blue
       seaLine: 'rgba(255, 255, 255, 0.18)',
-      dinoA: '#f2668b',
-      dinoB: '#4a7fd9',
+      dinoA: '#f08f98', // pink
+      dinoB: '#f3c14e', // yellow
       flower: '#fff2a8',
     },
   },
 ];
+
+// Path of a dino sticker, relative to index.html.
+export function dinoArtUrl(name) {
+  return `assets/dinos/${name}.webp`;
+}
 
 export function eraOf(level) {
   return ERAS.find((e) => level >= e.first && level <= e.last) || null;

@@ -3,7 +3,7 @@ import { LEVELS, LEVEL_COUNT } from './levels.js';
 import { Game, rewindTiming } from './game.js';
 import { decisiveSchedule } from './meet.js';
 import { isLocked, parseSolution } from './board.js';
-import { BoardView } from './view.js';
+import { BoardView, createDino } from './view.js';
 import { attachDrag, attachKeys } from './input.js';
 import { LAYOUT, MEET } from './layout.js';
 import { t as translate, detectLang } from './i18n.js';
@@ -93,6 +93,17 @@ function soundButton(iconOnly) {
   return b;
 }
 
+// The era's two dinos facing each other (A on the left looking right).
+// Only the dino colors are set on `colorNode`, for the round fallback.
+function eraDinos(era, colorNode) {
+  colorNode.style.setProperty('--dino-a', era.colors.dinoA);
+  colorNode.style.setProperty('--dino-b', era.colors.dinoB);
+  return [
+    createDino(document, 'a', era.dinoA, { tag: 'span', facing: 'right' }),
+    createDino(document, 'b', era.dinoB, { tag: 'span', facing: 'left' }),
+  ];
+}
+
 function applyEra(node, era) {
   for (const [k, v] of Object.entries(eraCssVars(era))) node.style.setProperty(k, v);
   node.classList.add(`era-${era.id}`);
@@ -122,12 +133,12 @@ function show(name, node, cleanup) {
 
 function showTitle() {
   applyLangToDocument();
+  // The two dinos of the era last played (Triassic the first time).
+  const art = h('div', { class: 'title-art', 'aria-hidden': 'true' });
+  const [dinoA, dinoB] = eraDinos(eraOf(save.last) || ERAS[0], art);
+  art.append(dinoA, h('span', { class: 'title-land' }), dinoB);
   const node = h('div', { class: 'screen title' }, [
-    h('div', { class: 'title-art', 'aria-hidden': 'true' }, [
-      h('span', { class: 'dino dino-a' }, [h('span', { class: 'eye left' }), h('span', { class: 'eye right' })]),
-      h('span', { class: 'title-land' }),
-      h('span', { class: 'dino dino-b' }, [h('span', { class: 'eye left' }), h('span', { class: 'eye right' })]),
-    ]),
+    art,
     h('h1', { class: 'game-title', text: t('gameTitle') }),
     h('p', { class: 'byline', text: t('byline') }),
     h('div', { class: 'menu' }, [
@@ -170,14 +181,17 @@ function showLevels() {
       if (i === next) b.setAttribute('data-autofocus', '');
       grid.appendChild(b);
     }
+    const dinos = h('span', { class: 'era-dinos', 'aria-hidden': 'true' });
     const group = h('section', { class: 'era-group' }, [
       h('h3', {}, [
         h('span', { class: 'era-title', text: t(era.nameKey) }),
         h('span', { class: 'era-range', text: t('eraLevels', { a: era.first, b: era.last }) }),
+        dinos,
       ]),
       grid,
     ]);
     applyEra(group, era);
+    dinos.append(...eraDinos(era, dinos));
     groups.appendChild(group);
   }
   const node = h('div', { class: 'screen levels' }, [
@@ -240,7 +254,7 @@ function startLevel(levelNo, opts = {}) {
   const view = new BoardView(boardEl, game, {
     onArrow: (move) => enqueue({ kind: 'shift', move }),
     onLocked: lockedFeedback,
-  }, t);
+  }, t, era ? { a: era.dinoA, b: era.dinoB } : {});
   state.view = view;
 
   function updateHud() {
