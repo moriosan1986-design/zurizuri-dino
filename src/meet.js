@@ -1,7 +1,7 @@
 // The meeting show after a clear: where the dinos walk and stop, and when each
 // step happens. Pure functions only (no DOM), tested by scripts/check.js.
 import { findPath } from './board.js';
-import { MEET } from './layout.js';
+import { LAYOUT, MEET } from './layout.js';
 
 // Shortest land path from A to B, both ends included (breadth-first search;
 // ties are broken by the fixed neighbour order up, down, left, right).
@@ -30,21 +30,58 @@ export function walkRoutes(path) {
   };
 }
 
-// Timeline of the show in ms from the clear. `reduced` (prefers-reduced-motion)
-// keeps only the path lighting. Returns { light: [ms per cell], walkStart,
-// walkSteps, meet, jump, heart, panel }; times that are skipped are null.
-export function meetSchedule(len, reduced = false) {
+// Gap between two path cells of the wave. Long paths step faster so that the
+// whole wave (last cell start + one lift) stays within MEET.pathMaxMs.
+export function pathStepFor(len) {
+  if (len < 2) return MEET.pathStepMs;
+  return Math.min(MEET.pathStepMs, Math.floor((MEET.pathMaxMs - MEET.pathLiftMs) / (len - 1)));
+}
+
+// Timeline of the show in ms from the start of the path show.
+// opts: { reduced (prefers-reduced-motion), perfect (minimum moves) }; a plain
+// boolean is read as `reduced`. `reduced` keeps only the path lighting (no
+// wave, walk or confetti) but keeps the fanfare. Returns { light: [ms per
+// cell], stepMs, pathMs, lift, walkStart, walkSteps, meet, jump, heart, panel,
+// confetti, fanfare }; times that are skipped are null. A fanfare later than
+// `panel` is played by the caller after the clear panel is up.
+export function meetSchedule(len, opts = {}) {
+  const o = typeof opts === 'boolean' ? { reduced: opts } : opts || {};
+  const reduced = !!o.reduced;
+  const perfect = !!o.perfect;
+  const stepMs = pathStepFor(len);
   const light = [];
-  for (let i = 0; i < len; i++) light.push(i * MEET.pathStepMs);
-  const lit = len * MEET.pathStepMs;
+  for (let i = 0; i < len; i++) light.push(i * stepMs);
+  const pathMs = (len - 1) * stepMs + MEET.pathLiftMs;
   if (reduced) {
-    return { light, walkStart: null, walkSteps: 0, meet: null, jump: null, heart: null, panel: lit + MEET.reducedPanelDelayMs };
+    const panel = pathMs + MEET.reducedPanelDelayMs;
+    return {
+      light, stepMs, pathMs, lift: false,
+      walkStart: null, walkSteps: 0, meet: null, jump: null, heart: null, panel,
+      confetti: null, fanfare: perfect ? panel + MEET.fanfareDelayMs : null,
+    };
   }
   const stops = meetStops(len);
   const walkSteps = Math.max(stops.a, len - 1 - stops.b);
-  const walkStart = lit + MEET.pauseAfterPathMs;
+  const walkStart = pathMs + MEET.pauseAfterPathMs;
   const meet = walkStart + walkSteps * MEET.walkStepMs + MEET.pauseAfterWalkMs;
   const heart = meet + Math.round(MEET.jumpMs / 2);
   const panel = meet + MEET.jumpMs + MEET.heartMs;
-  return { light, walkStart, walkSteps, meet, jump: meet, heart, panel };
+  return {
+    light, stepMs, pathMs, lift: true,
+    walkStart, walkSteps, meet, jump: meet, heart, panel,
+    confetti: perfect ? meet : null,
+    fanfare: perfect ? meet + MEET.fanfareDelayMs : null,
+  };
+}
+
+// The decisive move (the one that clears): ms from the start of the slide.
+// { slideMs, snap (sound), bump (board nudge, null with reduced motion),
+//   show (the path show starts) }.
+export function decisiveSchedule(reduced = false) {
+  return {
+    slideMs: LAYOUT.decisiveMs,
+    snap: LAYOUT.decisiveMs,
+    bump: reduced ? null : LAYOUT.decisiveMs,
+    show: LAYOUT.decisiveMs + LAYOUT.decisivePauseMs,
+  };
 }

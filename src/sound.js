@@ -9,8 +9,13 @@ export const SOUND = {
   shift: 0.55,
   locked: 0.5,
   note: 0.35,
+  snap: 0.7, // decisive move "gachi": a little louder than shift
+  snapPitch: 92, // Hz, low body of the "gachi"
+  rewind: 0.45, // restart rewind: undo sound scaled by this (quieter)
+  rewindDur: 0.05, // s, shorter than undo
   meet: 0.4,
-  perfect: 0.32,
+  fanfare: 0.32, // "perfect": three rising notes after the meeting notes
+  fanfareGapS: 0.11, // s between fanfare notes
   click: 0.18,
   ambient: 0.05, // wave-like noise during play (very quiet)
   ambientSwell: 0.035, // how much the waves swell up and down
@@ -165,6 +170,26 @@ export class Sound {
     });
   }
 
+  // Restart rewind: the undo sound, quieter and shorter.
+  rewind(type) {
+    this.play(() => {
+      const p = type === 'c' ? SOUND.colPitch : SOUND.rowPitch;
+      const d = SOUND.rewindDur;
+      this.burst(0, d, { gain: SOUND.shift * SOUND.rewind * 0.7, f0: 400, f1: 1400 });
+      this.tone(p * 0.8, 0, d, { type: 'triangle', gain: SOUND.shift * SOUND.rewind, to: p * 1.1 });
+    });
+  }
+
+  // Decisive move: low, short "gachi" (low thud + a short noise attack).
+  snap(type) {
+    this.play(() => {
+      const p = type === 'c' ? SOUND.snapPitch * 0.9 : SOUND.snapPitch;
+      this.burst(0, 0.035, { gain: SOUND.snap * 0.8, f0: 3200, f1: 900, filter: 'bandpass', q: 2.5 });
+      this.tone(p, 0, 0.13, { type: 'square', gain: SOUND.snap * 0.35, to: p * 0.6, attack: 0.002 });
+      this.tone(p * 0.5, 0, 0.16, { type: 'sine', gain: SOUND.snap, to: p * 0.35, attack: 0.002 });
+    });
+  }
+
   // Hard "kotsu" when a locked line is pushed.
   locked() {
     this.play(() => {
@@ -189,12 +214,16 @@ export class Sound {
     });
   }
 
-  // Perfect: one higher sparkle (played after the meeting notes).
-  perfect() {
+  // Perfect: a short fanfare of three rising notes (after the meeting notes).
+  fanfare() {
     this.play(() => {
-      this.tone(1567.98, 0, 0.45, { type: 'sine', gain: SOUND.perfect }); // G6
-      this.tone(3135.96, 0.02, 0.25, { type: 'sine', gain: SOUND.perfect * 0.3 });
-      this.tone(2093.0, 0.07, 0.35, { type: 'sine', gain: SOUND.perfect * 0.4 }); // C7
+      const g = SOUND.fanfareGapS;
+      const notes = [1318.51, 1567.98, 2093.0]; // E6, G6, C7
+      notes.forEach((f, i) => {
+        const last = i === notes.length - 1;
+        this.tone(f, i * g, last ? 0.5 : 0.14, { type: 'triangle', gain: SOUND.fanfare });
+        this.tone(f * 2, i * g, last ? 0.25 : 0.08, { type: 'sine', gain: SOUND.fanfare * 0.2 });
+      });
     });
   }
 

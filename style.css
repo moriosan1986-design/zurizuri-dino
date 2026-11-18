@@ -267,8 +267,34 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
 .pathcell {
   border-radius: 22%;
   background: var(--glow);
-  opacity: 0.55;
+  opacity: 0.7;
+  box-shadow: 0 0 calc(var(--u) * 0.18) rgba(255, 224, 102, 0.85);
   animation: path-on 0.3s ease-out;
+}
+/* Path wave: each path cell (tile, glow, dino on it) goes up and back down. */
+.pathcell.wave { animation: path-wave var(--lift-ms, 180ms) ease-out; }
+.field .tile.lift,
+.field .dino.lift { animation: lift var(--lift-ms, 180ms) ease-in-out; }
+/* Decisive snap: the whole board nudges once in the shift direction. */
+.board.bump { animation: bump var(--bump-ms, 120ms) ease-out; }
+/* Confetti ("perfect" only): small squares falling over the board. */
+.board .confetti {
+  position: absolute;
+  inset: 0;
+  z-index: 11; /* above the clear panel (z-index 10) */
+  pointer-events: none;
+  overflow: visible;
+}
+.board .confetti .piece {
+  position: absolute;
+  top: calc(var(--u) * -0.3);
+  width: calc(var(--u) * 0.14 * var(--s, 1));
+  height: calc(var(--u) * 0.2 * var(--s, 1));
+  border-radius: 2px;
+  opacity: 0;
+  animation-name: confetti-fall;
+  animation-timing-function: cubic-bezier(0.25, 0.4, 0.55, 1);
+  animation-fill-mode: both;
 }
 .field .dino {
   pointer-events: none;
@@ -366,7 +392,28 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
 }
 @keyframes path-on {
   from { opacity: 0; transform: scale(0.6); }
-  to { opacity: 0.55; transform: scale(1); }
+  to { opacity: 0.7; transform: scale(1); }
+}
+@keyframes path-wave {
+  0% { opacity: 0; transform: translateY(0) scale(0.8); }
+  45% { opacity: 1; transform: translateY(calc(var(--lift-px, 6px) * -1)) scale(1.04); }
+  100% { opacity: 0.7; transform: translateY(0) scale(1); }
+}
+@keyframes lift {
+  0%, 100% { transform: translateY(0); }
+  45% { transform: translateY(calc(var(--lift-px, 6px) * -1)); }
+}
+@keyframes bump {
+  0%, 100% { transform: translate(0, 0); }
+  35% { transform: translate(var(--bump-x, 0px), var(--bump-y, 0px)); }
+}
+@keyframes confetti-fall {
+  0% { opacity: 1; transform: translate(0, 0) rotate(0deg); }
+  85% { opacity: 1; }
+  100% {
+    opacity: 0;
+    transform: translate(calc(var(--dx, 0) * var(--u)), calc((var(--n) + 2) * var(--u))) rotate(var(--rot, 360deg));
+  }
 }
 @keyframes hop {
   0%, 100% { transform: translateY(0); }
@@ -400,7 +447,20 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
 .clear-crown .crown { width: 48px; height: 48px; }
 .clear-title { margin: 0; font-size: 32px; }
 .clear-result { margin: 4px 0; font-size: 18px; font-variant-numeric: tabular-nums; }
-.clear-perfect { margin: 2px 0; font-size: 18px; font-weight: 800; color: #a87a00; }
+.clear-perfect {
+  margin: 2px 0;
+  font-size: 22px;
+  font-weight: 800;
+  color: #a87a00;
+  /* one bounce, right after the crown lands */
+  animation: perfect-bounce var(--bounce-ms, 500ms) ease-out var(--crown-ms, 520ms) both;
+}
+@keyframes perfect-bounce {
+  0%, 100% { transform: scale(1); }
+  35% { transform: scale(1.25) translateY(-8%); }
+  65% { transform: scale(0.94); }
+  85% { transform: scale(1.04); }
+}
 .clear-all { margin: 4px 0; font-size: 18px; font-weight: 800; color: var(--primary); }
 .clear-buttons { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
 .clear-buttons .btn { padding: 0 12px; font-size: 16px; }
@@ -548,5 +608,8 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   .slot.arrow.blink { animation-duration: 2s; }
   .era-intro { animation: none; }
   .clear-crown.drop .crown { animation: none; }
+  .clear-perfect { animation: none; }
+  .board.bump, .pathcell.wave, .field .tile.lift, .field .dino.lift { animation: none; }
+  .board .confetti { display: none; }
   .ending-text, .ending-perfect, .ending .menu { animation: none; }
 }

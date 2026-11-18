@@ -4,11 +4,22 @@ export const LAYOUT = {
   maxUnit: 96, // px, upper bound of one cell on big screens
   minUnit: 40, // px, never smaller than this even on tiny screens
   boardMargin: 4, // px, space kept around the board inside its area
-  animMs: 150, // shift animation
+  animMs: 120, // shift animation (undo uses the same speed)
   // Shift easing with a small overshoot ("goes a bit too far and settles").
   // scripts/check.js checks that the overshoot stays within maxOvershoot.
   shiftEase: [0.3, 1.12, 0.6, 1], // cubic-bezier control points
   maxOvershoot: 0.04,
+  // The decisive move (the one that connects A and B): heavier and slower.
+  decisiveMs: 260,
+  // Slow for the first ~60% of the time, then snaps in (overshoot <= maxOvershoot).
+  decisiveEase: [0.78, 0, 0.88, 1.1],
+  decisiveSlowPart: 0.6, // check.js: progress at this time stays <= decisiveSlowMax
+  decisiveSlowMax: 0.4,
+  bumpPx: 4, // whole board nudges this far in the shift direction when it snaps
+  bumpMs: 120,
+  decisivePauseMs: 150, // pause after the snap before the path show
+  rewindStepMs: 40, // restart: moves are wound back one by one
+  rewindMaxMs: 400, // ...but never longer than this in total
   demoIntervalMs: 600, // ?demo=1 step interval
   dragThresholdPx: 8, // movement before a drag picks its axis
   dragStepCells: 1, // cells of drag distance per shift
@@ -19,13 +30,22 @@ export const LAYOUT = {
 
 // The meeting show after a clear (about 2.5 s in total for a typical path).
 export const MEET = {
-  pathStepMs: 60, // 1. path cells light up one by one, A side first
+  pathStepMs: 45, // 1. path cells lift and light one by one (a wave), A side first
+  pathLiftMs: 180, // one cell goes up and back down in this time
+  pathLiftPx: 6,
+  pathMaxMs: 500, // the whole wave never takes longer (long paths step faster)
   pauseAfterPathMs: 200,
-  walkStepMs: 180, // 2. dinos walk one cell per step, bobbing
+  walkStepMs: 150, // 2. dinos walk one cell per step, bobbing
   pauseAfterWalkMs: 120,
   jumpMs: 420, // 4. one hop together, then a heart pops up
   heartMs: 700, // heart stays before the clear panel
   sameCellOffset: 0.24, // odd path: both dinos share the middle cell, pushed apart by this (cells)
   reducedPanelDelayMs: 300, // prefers-reduced-motion: wait after lighting the path
   crownDropMs: 520, // "perfect": crown falls into the clear card
+  // "perfect" only (minimum moves): confetti from the top of the board and a fanfare.
+  confettiCount: 40,
+  confettiMs: 1200, // every piece has landed by then
+  confettiMaxDelayMs: 300, // pieces start within this time
+  fanfareDelayMs: 320, // after the two meeting notes
+  perfectBounceMs: 500, // the "perfect" text on the clear card bounces once
 };

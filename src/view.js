@@ -170,7 +170,11 @@ export class BoardView {
 
   // Call after game state already changed by `move`. Tiles slide in from the
   // old position; the cell that wrapped is also drawn leaving the other side.
-  animate(move) {
+  // opts: { ms (slide time, default LAYOUT.animMs), decisive (the clearing
+  // move: slower, snaps in, then the board nudges), reduced (no nudge) }.
+  animate(move, opts = {}) {
+    const decisive = !!opts.decisive;
+    const ms = opts.ms != null ? opts.ms : decisive ? LAYOUT.decisiveMs : LAYOUT.animMs;
     this.renderTiles();
     const { n } = this;
     const { type, index, dir } = move;
@@ -192,13 +196,50 @@ export class BoardView {
       e.style.transform = tf;
     }
     void this.field.offsetWidth; // apply the start position before animating
-    const ease = `cubic-bezier(${LAYOUT.shiftEase.join(', ')})`;
+    const ease = `cubic-bezier(${(decisive ? LAYOUT.decisiveEase : LAYOUT.shiftEase).join(', ')})`;
     for (const e of els) {
-      e.style.transition = `transform ${LAYOUT.animMs}ms ${ease}`;
+      e.style.transition = `transform ${ms}ms ${ease}`;
       e.style.transform = '';
     }
     const ghosts = this.ghosts;
-    setTimeout(() => ghosts.forEach((g) => g.remove()), LAYOUT.animMs + 20);
+    setTimeout(() => ghosts.forEach((g) => g.remove()), ms + 20);
+    if (decisive && !opts.reduced) setTimeout(() => this.bump(move), ms);
+  }
+
+  // The whole board nudges once in the shift direction (the decisive snap).
+  bump(move) {
+    const px = move.dir * LAYOUT.bumpPx;
+    this.root.style.setProperty('--bump-x', `${move.type === 'r' ? px : 0}px`);
+    this.root.style.setProperty('--bump-y', `${move.type === 'c' ? px : 0}px`);
+    this.root.style.setProperty('--bump-ms', `${LAYOUT.bumpMs}ms`);
+    this.root.classList.remove('bump');
+    void this.root.offsetWidth;
+    this.root.classList.add('bump');
+    setTimeout(() => this.root.classList.remove('bump'), LAYOUT.bumpMs + 20);
+  }
+
+  // Confetti for a "perfect" clear: small squares in the era colors fall from
+  // the top of the board. Removes itself; not tied to the show's timers.
+  confetti() {
+    if (this.confettiLayer) return;
+    const layer = el('div', 'confetti', this.root);
+    const colors = ['var(--land)', 'var(--sea)', 'var(--dino-a)', 'var(--dino-b)', 'var(--land-edge)'];
+    for (let i = 0; i < MEET.confettiCount; i++) {
+      const p = el('span', 'piece', layer);
+      const delay = Math.round(Math.random() * MEET.confettiMaxDelayMs);
+      p.style.left = `${(Math.random() * 100).toFixed(1)}%`;
+      p.style.background = colors[i % colors.length];
+      p.style.animationDelay = `${delay}ms`;
+      p.style.animationDuration = `${MEET.confettiMs - delay}ms`;
+      p.style.setProperty('--dx', `${((Math.random() - 0.5) * 1.2).toFixed(2)}`);
+      p.style.setProperty('--rot', `${Math.round((Math.random() - 0.5) * 1080)}deg`);
+      p.style.setProperty('--s', `${(0.7 + Math.random() * 0.6).toFixed(2)}`);
+    }
+    this.confettiLayer = layer;
+    setTimeout(() => {
+      layer.remove();
+      if (this.confettiLayer === layer) this.confettiLayer = null;
+    }, MEET.confettiMs + 100);
   }
 
   shake(type, index) {
@@ -224,27 +265,50 @@ export class BoardView {
 
   // The meeting show (see src/meet.js for the timeline):
   // light the path A -> B, walk both dinos to the middle, hop, heart.
-  // opts: { reduced, onNote(i), onMeet() }. Returns { done: Promise, skip() };
-  // skip() jumps straight to the final picture and resolves `done`.
+  // opts: { reduced, perfect, onNote(i), onMeet(), onFanfare() }.
+  // Returns { done: Promise, skip(), fanfarePlayed() }; skip() jumps straight
+  // to the final picture and resolves `done`. A fanfare that was not played
+  // by the show (skipped, or reduced motion) is left to the caller.
   playMeet(path, opts = {}) {
     this.setHint(null);
     this.root.classList.add('cleared');
     const reduced = !!opts.reduced;
-    const sched = meetSchedule(path.length, reduced);
+    const perfect = !!opts.perfect;
+    const sched = meetSchedule(path.length, { reduced, perfect });
     const routes = walkRoutes(path);
     const timers = [];
     const lit = new Set();
     let finished = false;
+    let fanfarePlayed = false;
+    let confettiStarted = false;
     let resolveDone;
     const done = new Promise((r) => { resolveDone = r; });
     const at = (ms, fn) => timers.push(setTimeout(fn, ms));
+    this.root.style.setProperty('--lift-ms', `${MEET.pathLiftMs}ms`);
+    this.root.style.setProperty('--lift-px', `${MEET.pathLiftPx}px`);
 
     const light = (i, animate = true) => {
       if (lit.has(i)) return;
       lit.add(i);
-      const d = el('div', animate ? 'pathcell' : 'pathcell still', this.pathLayer);
+      const wave = animate && sched.lift;
+      const cls = !animate ? 'pathcell still' : wave ? 'pathcell wave' : 'pathcell';
+      const d = el('div', cls, this.pathLayer);
       place(d, path[i].r, path[i].c);
+      if (wave) this.liftCell(path[i]);
     };
+
+    const startConfetti = () => {
+      if (confettiStarted) return;
+      confettiStarted = true;
+      this.confetti();
+    };
+    if (sched.confetti != null) at(sched.confetti, startConfetti);
+    if (sched.fanfare != null && sched.fanfare < sched.panel) {
+      at(sched.fanfare, () => {
+        fanfarePlayed = true;
+        if (opts.onFanfare) opts.onFanfare();
+      });
+    }
 
     const finish = () => {
       if (finished) return;
@@ -282,10 +346,25 @@ export class BoardView {
         this.walkTo(routes, Infinity, false);
         for (const d of Object.values(this.dinos)) d.classList.remove('moving', 'jump');
         this.showHeart(routes, false);
+        if (perfect) startConfetti();
       }
       finish();
     };
-    return { done, skip };
+    return { done, skip, fanfarePlayed: () => fanfarePlayed };
+  }
+
+  // Wave: the land tile (and a dino standing there) at `p` goes up and back.
+  liftCell(p) {
+    const targets = [...this.tileLayer.children].filter((t) => Number(t.dataset.r) === p.r && Number(t.dataset.c) === p.c);
+    for (const d of Object.values(this.dinos)) {
+      if (Number(d.style.getPropertyValue('--r')) === p.r && Number(d.style.getPropertyValue('--c')) === p.c) targets.push(d);
+    }
+    for (const t of targets) {
+      t.classList.remove('lift');
+      void t.offsetWidth;
+      t.classList.add('lift');
+      setTimeout(() => t.classList.remove('lift'), MEET.pathLiftMs + 20);
+    }
   }
 
   // Put each dino `step` cells along its route (clamped to its stop).
