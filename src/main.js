@@ -3,7 +3,7 @@ import { LEVELS, LEVEL_COUNT } from './levels.js';
 import { Game, rewindTiming } from './game.js';
 import { decisiveSchedule } from './meet.js';
 import { isLocked, parseSolution } from './board.js';
-import { BoardView, createDino } from './view.js';
+import { BoardView, createDino, showLockNote } from './view.js';
 import { attachDrag, attachKeys } from './input.js';
 import { LAYOUT, MEET } from './layout.js';
 import { t as translate, detectLang } from './i18n.js';
@@ -254,7 +254,7 @@ function startLevel(levelNo, opts = {}) {
   const view = new BoardView(boardEl, game, {
     onArrow: (move) => enqueue({ kind: 'shift', move }),
     onLocked: lockedFeedback,
-  }, t, era ? { a: era.dinoA, b: era.dinoB } : {});
+  }, t, era ? { a: era.dinoA, b: era.dinoB } : {}, { lockNote: showLockNote(levelNo) });
   state.view = view;
 
   function updateHud() {
