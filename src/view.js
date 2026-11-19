@@ -191,7 +191,7 @@ export class BoardView {
     this.root.style.setProperty('--lane-stripe-p', LANES.stripePeriod);
     this.root.style.setProperty('--lane-flash-dark', LANES.flashDark);
     this.root.style.setProperty('--lane-flash-ms', `${LANES.flashMs}ms`);
-    this.root.style.setProperty('--lift-light', LANES.light);
+    this.root.style.setProperty('--glow-light', LANES.light);
     this.lockNotes = [];
 
     // Arrow / lock slots around the field (slot coordinates include the frame).
@@ -241,7 +241,7 @@ export class BoardView {
     this.field = el('div', 'field', this.root);
     this.tileLayer = el('div', 'layer tiles', this.field);
     this.laneLayer = el('div', 'layer lanes', this.field);
-    this.liftLayer = el('div', 'layer lifts', this.field);
+    this.liftLayer = el('div', 'layer glows', this.field);
     this.pathLayer = el('div', 'layer paths', this.field);
     // Dinos (and the heart) sit over the field but outside it, so a sticker
     // that reaches past the board edge is not clipped.
@@ -291,7 +291,8 @@ export class BoardView {
       && want.every((l, k) => old[k].dataset.type === l.type && Number(old[k].dataset.index) === l.index);
     if (same) return;
     old.forEach((d) => d.remove());
-    this.lifts[kind] = want.map((l) => this.lineEl(`lift ${kind}`, l, this.liftLayer));
+    // class 'glow', not 'lift': .lift is the tile / dino bounce of the clear wave
+    this.lifts[kind] = want.map((l) => this.lineEl(`glow ${kind}`, l, this.liftLayer));
   }
 
   // Pointer on the field: mouse hover lights the movable lines through the

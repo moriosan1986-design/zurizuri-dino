@@ -662,7 +662,7 @@ LEVELS.forEach((lv, i) => {
     }
     assert.equal(root.findAll('lockcell').length, 0, '.lockcell is drawn');
     assert.ok(view.field.findAll('lanes').length === 1, 'lanes are inside the field (under the dinos)');
-    assert.equal(root.findAll('lift').length, 0, 'nothing lit at start');
+    assert.equal(root.findAll('glow').length, 0, 'nothing lit at start');
   });
 });
 
@@ -673,8 +673,8 @@ test('row lanes leave out the cells of locked columns (crossings are not twice a
   assert.equal(laneMask(p, { type: 'c', index: 0 }), '');
   const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
   assert.ok(!css.includes('.lockcell'), 'style.css still has .lockcell');
-  assert.ok(/@media \(hover: hover\) \{\s*\.field \.lift\.hover \{ display: block; \}/.test(css), 'mouse light only with hover');
-  assert.ok(css.includes('.field .lift.hover { display: none; }'));
+  assert.ok(/@media \(hover: hover\) \{\s*\.field \.glow\.hover \{ display: block; \}/.test(css), 'mouse light only with hover');
+  assert.ok(css.includes('.field .glow.hover { display: none; }'));
   assert.equal(LANES.dark, 0.16);
   assert.equal(LANES.stripe, 0.06);
   assert.equal(LANES.flashDark, 0.28);
@@ -705,15 +705,34 @@ test('lit lines: only the movable row / column through the cell', () => {
   const { view, root } = makeView(1);
   view.hideLockNote();
   view.setLift('press', [{ type: 'r', index: 0 }, { type: 'c', index: 1 }]);
-  assert.deepEqual(root.findAll('lift').map((d) => `${d.dataset.type}${d.dataset.index}`), ['c1']);
-  assert.ok(root.findAll('lift')[0].has('press'));
+  assert.deepEqual(root.findAll('glow').map((d) => `${d.dataset.type}${d.dataset.index}`), ['c1']);
+  assert.ok(root.findAll('glow')[0].has('press'));
   view.setLift('press', []);
-  assert.equal(root.findAll('lift').length, 0);
+  assert.equal(root.findAll('glow').length, 0);
   view.setLift('hover', liftLines(view.game.puzzle, { r: 1, c: 1 }));
   assert.equal(root.findAll('hover').length, 2);
   view.liftOn = false;
   view.setLift('hover', [{ type: 'r', index: 1 }]);
-  assert.equal(root.findAll('lift').length, 0);
+  assert.equal(root.findAll('glow').length, 0);
+});
+
+test('lit lines and the clear wave use different classes (.glow vs .lift)', () => {
+  const { view, root } = makeView(1);
+  view.hideLockNote();
+  view.setLift('press', [{ type: 'r', index: 1 }]);
+  view.setLift('hover', [{ type: 'c', index: 1 }]);
+  const glows = root.findAll('glow');
+  assert.equal(glows.length, 2);
+  for (const g of glows) assert.ok(!g.has('lift') && !g.has('tile'), 'a lit line looks like a wave tile');
+  assert.equal(root.findAll('tile').filter((d) => d.has('glow')).length, 0, '.tile got the lit-line class');
+  // the wave bounces a tile with .lift: it does not count as (or touch) a lit line
+  const tile = root.findAll('tile').find((d) => !d.has('ghost'));
+  view.liftCell({ r: Number(tile.dataset.r), c: Number(tile.dataset.c) });
+  assert.ok(tile.has('lift') && !tile.has('glow'));
+  assert.equal(root.findAll('glow').length, 2, 'the wave changed the lit lines');
+  assert.ok(root.findAll('lift').every((d) => d.has('tile') || d.has('dino')), 'something other than a tile / dino has .lift');
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(!/\.field \.lift\b/.test(css), 'style.css still styles .field .lift (it would hit the wave tiles)');
 });
 
 test('locked line: the lane darkens for a moment', () => {

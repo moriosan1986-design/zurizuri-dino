@@ -274,7 +274,7 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
    The stripes are laid out on the whole field, so they line up across lanes.
    Row lanes leave out the cells of locked columns (mask set in view.js), so a
    crossing is as dark as one lane. Numbers: src/layout.js LANES. */
-.field .lane, .field .lift {
+.field .lane, .field .glow {
   position: absolute;
   left: calc(var(--c) * var(--u));
   top: calc(var(--r) * var(--u));
@@ -298,10 +298,10 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   from { background-color: rgba(0, 0, 0, var(--lane-flash-dark, 0.28)); }
 }
 /* Movable line under the finger (pressing / dragging) or the mouse (hover). */
-.field .lift { background: rgba(255, 255, 255, var(--lift-light, 0.18)); }
-.field .lift.hover { display: none; }
+.field .glow { background: rgba(255, 255, 255, var(--glow-light, 0.18)); }
+.field .glow.hover { display: none; }
 @media (hover: hover) {
-  .field .lift.hover { display: block; }
+  .field .glow.hover { display: block; }
 }
 /* Level 1: small "locked" under the lock mark, fades out. */
 .lock-note {
