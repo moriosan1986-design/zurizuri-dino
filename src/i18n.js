@@ -14,11 +14,12 @@ export const STRINGS = {
     toLevels: 'Levels',
     hint: 'Shift to connect',
     clear: 'They met!',
-    result: 'Solved in {n} moves (best is {m})',
-    perfect: 'Fewest moves!',
+    result: '{n} moves',
+    perfect: 'Best possible!',
+    tryBest: 'Can you do it in {m}?',
     next: 'Next',
     again: 'Again',
-    allClear: 'You cleared all 20 levels!',
+    allClear: 'All clear!',
     back: 'Back',
     locked: 'Locked',
     lockNote: 'locked',
@@ -32,8 +33,8 @@ export const STRINGS = {
     eraJurassic: 'Jurassic',
     eraCretaceous: 'Cretaceous',
     eraLevels: 'Levels {a}–{b}',
-    endingText: 'The real continents are still moving too, a few centimetres a year, and they have been for hundreds of millions of years.',
-    endingPerfect: 'And you solved every level in the fewest moves.',
+    endingText: 'Thanks for playing! Fun fact: the real continents are still moving, a few centimetres every year.',
+    endingPerfect: 'Every level in the fewest moves, too. Nice!',
     toTitle: 'Title',
   },
   ja: {
@@ -49,12 +50,13 @@ export const STRINGS = {
     restart: 'さいしょから',
     toLevels: '面えらび',
     hint: 'ずらして つなごう',
-    clear: 'つながった！',
-    result: '{n}回でクリア（最少は{m}回）',
-    perfect: '最少の回数でクリア！',
+    clear: 'あえた！',
+    result: '{n}回',
+    perfect: '最少回数！',
+    tryBest: '{m}回でもできるよ',
     next: 'つぎの面',
     again: 'もういちど',
-    allClear: '20面ぜんぶクリア！',
+    allClear: 'ぜんぶクリア！',
     back: 'もどる',
     locked: 'うごかせない',
     lockNote: 'うごかない',
@@ -68,8 +70,8 @@ export const STRINGS = {
     eraJurassic: 'ジュラ紀',
     eraCretaceous: '白亜紀',
     eraLevels: '{a}〜{b} 面',
-    endingText: 'ほんものの大陸も、いまも少しずつ動いています。1年に数センチずつ、何億年も前から。',
-    endingPerfect: 'しかも、ぜんぶの面を最少の回数でクリアしました。',
+    endingText: 'おつかれさま！ ちなみに本物の大陸も、いまも1年に数センチずつ動いてるんだって。',
+    endingPerfect: 'しかも全部最少回数。すごい！',
     toTitle: 'タイトルへ',
   },
 };
@@ -78,6 +80,17 @@ export const LANGS = ['en', 'ja'];
 
 export function detectLang(navLang) {
   return typeof navLang === 'string' && navLang.toLowerCase().startsWith('ja') ? 'ja' : 'en';
+}
+
+// The text lines of the clear card under the title, in order:
+// the move count, then "perfect" (fewest moves) or "tryBest" (more than that).
+export function clearLines(moves, min) {
+  return [
+    { key: 'result', vars: { n: moves }, cls: 'clear-result' },
+    moves <= min
+      ? { key: 'perfect', vars: {}, cls: 'clear-perfect' }
+      : { key: 'tryBest', vars: { m: min }, cls: 'clear-try' },
+  ];
 }
 
 export function t(lang, key, vars = {}) {

@@ -582,6 +582,7 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   65% { transform: scale(0.94); }
   85% { transform: scale(1.04); }
 }
+.clear-try { margin: 2px 0; font-size: 14px; opacity: 0.75; }
 .clear-all { margin: 4px 0; font-size: 18px; font-weight: 800; color: var(--primary); }
 .clear-buttons { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
 .clear-buttons .btn { padding: 0 12px; font-size: 16px; }

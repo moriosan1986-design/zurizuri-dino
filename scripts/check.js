@@ -11,7 +11,7 @@ import {
   SAVE_KEY, loadSave, writeSave, recordClear, emptySave, clearSave, continueLevel,
   allCleared, allPerfect,
 } from '../src/storage.js';
-import { STRINGS, LANGS, t, detectLang } from '../src/i18n.js';
+import { STRINGS, LANGS, t, detectLang, clearLines } from '../src/i18n.js';
 import { parseParams } from '../src/params.js';
 import { meetPath, meetStops, walkRoutes, meetSchedule, decisiveSchedule } from '../src/meet.js';
 import { ERAS, eraOf, isEraStart, eraCssVars, dinoArtUrl } from '../src/eras.js';
@@ -252,11 +252,55 @@ test('en and ja have the same keys, none empty', () => {
   for (const lang of LANGS) {
     for (const k of en) assert.ok(STRINGS[lang][k].trim().length > 0, `${lang}.${k} is empty`);
   }
-  assert.equal(t('en', 'result', { n: 4, m: 3 }), 'Solved in 4 moves (best is 3)');
-  assert.equal(t('ja', 'result', { n: 4, m: 3 }), '4回でクリア（最少は3回）');
   assert.equal(detectLang('ja-JP'), 'ja');
   assert.equal(detectLang('en-US'), 'en');
   assert.equal(detectLang(undefined), 'en');
+});
+
+test('clear and ending text (the version the authors chose)', () => {
+  const want = {
+    en: {
+      clear: 'They met!',
+      result: '{n} moves',
+      perfect: 'Best possible!',
+      tryBest: 'Can you do it in {m}?',
+      allClear: 'All clear!',
+      endingText: 'Thanks for playing! Fun fact: the real continents are still moving, a few centimetres every year.',
+      endingPerfect: 'Every level in the fewest moves, too. Nice!',
+    },
+    ja: {
+      clear: 'あえた！',
+      result: '{n}回',
+      perfect: '最少回数！',
+      tryBest: '{m}回でもできるよ',
+      allClear: 'ぜんぶクリア！',
+      endingText: 'おつかれさま！ ちなみに本物の大陸も、いまも1年に数センチずつ動いてるんだって。',
+      endingPerfect: 'しかも全部最少回数。すごい！',
+    },
+  };
+  for (const lang of LANGS) {
+    for (const [k, v] of Object.entries(want[lang])) assert.equal(STRINGS[lang][k], v, `${lang}.${k}`);
+  }
+  assert.equal(t('en', 'result', { n: 6 }), '6 moves');
+  assert.equal(t('ja', 'result', { n: 6 }), '6回');
+  assert.equal(t('en', 'tryBest', { m: 5 }), 'Can you do it in 5?');
+  assert.equal(t('ja', 'tryBest', { m: 5 }), '5回でもできるよ');
+});
+
+test('clear card: fewest moves -> perfect, no tryBest; more -> tryBest with the minimum, no perfect', () => {
+  const card = (lang, moves, min) => [t(lang, 'clear'), ...clearLines(moves, min).map((l) => t(lang, l.key, l.vars))];
+  const keys = (moves, min) => clearLines(moves, min).map((l) => l.key);
+  assert.deepEqual(keys(5, 5), ['result', 'perfect']);
+  assert.deepEqual(keys(6, 5), ['result', 'tryBest']);
+  assert.deepEqual(card('ja', 5, 5), ['あえた！', '5回', '最少回数！']);
+  assert.deepEqual(card('ja', 6, 5), ['あえた！', '6回', '5回でもできるよ']);
+  assert.deepEqual(card('en', 5, 5), ['They met!', '5 moves', 'Best possible!']);
+  assert.deepEqual(card('en', 6, 5), ['They met!', '6 moves', 'Can you do it in 5?']);
+  for (const lang of LANGS) {
+    assert.ok(!card(lang, 6, 5).some((s) => s.includes('{')), `${lang}: placeholder left`);
+  }
+  const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.ok(/clearLines\(moves, data\.min\)/.test(src), 'main.js does not build the clear card from clearLines');
 });
 
 // ---- params ----
