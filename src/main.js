@@ -3,7 +3,7 @@ import { LEVELS, LEVEL_COUNT } from './levels.js';
 import { Game, rewindTiming } from './game.js';
 import { decisiveSchedule } from './meet.js';
 import { isLocked, parseSolution } from './board.js';
-import { BoardView, createDino, showLockNote } from './view.js';
+import { BoardView, TitleBoard, createDino, showLockNote } from './view.js';
 import { attachDrag, attachKeys } from './input.js';
 import { LAYOUT, MEET } from './layout.js';
 import { t as translate, detectLang } from './i18n.js';
@@ -133,10 +133,12 @@ function show(name, node, cleanup) {
 
 function showTitle() {
   applyLangToDocument();
-  // The two dinos of the era last played (Triassic the first time).
+  // A tiny board in the era last played (Triassic the first time): its middle
+  // column slides up and connects the era's two dinos, then back, over and over.
+  const era = eraOf(save.last) || ERAS[0];
   const art = h('div', { class: 'title-art', 'aria-hidden': 'true' });
-  const [dinoA, dinoB] = eraDinos(eraOf(save.last) || ERAS[0], art);
-  art.append(dinoA, h('span', { class: 'title-land' }), dinoB);
+  applyEra(art, era);
+  const mini = new TitleBoard(art, { a: era.dinoA, b: era.dinoB }, { reduced: reducedMotion() });
   const node = h('div', { class: 'screen title' }, [
     art,
     h('h1', { class: 'game-title', text: t('gameTitle') }),
@@ -157,7 +159,9 @@ function showTitle() {
       }, 'btn small'),
     ]),
   ]);
-  show('title', node);
+  // Leaving the title (or redrawing it) stops the loop: no timers left behind.
+  show('title', node, () => mini.stop());
+  mini.start();
 }
 
 function showLevels() {
