@@ -205,7 +205,7 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   height: calc((var(--n) + 2) * var(--u));
   flex: none;
 }
-.slot, .field .tile, .lockcell, .pathcell, .board .dino {
+.slot, .field .tile, .pathcell, .board .dino, .lock-note {
   position: absolute;
   left: calc(var(--c) * var(--u));
   top: calc(var(--r) * var(--u));
@@ -269,12 +269,55 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   border-radius: 28%;
   box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.25), inset 0 -3px 0 var(--land-edge);
 }
-.lockcell {
-  border: max(3px, calc(var(--u) * 0.07)) solid var(--rock);
-  border-radius: 6px;
-  box-shadow: inset 0 0 0 2px var(--rock-dark);
-  opacity: 0.85;
+/* Locked row / column: one faint dark lane over the land and sea, edge to
+   edge, with thin 45deg stripes (so not only the color says "locked").
+   The stripes are laid out on the whole field, so they line up across lanes.
+   Row lanes leave out the cells of locked columns (mask set in view.js), so a
+   crossing is as dark as one lane. Numbers: src/layout.js LANES. */
+.field .lane, .field .glow {
+  position: absolute;
+  left: calc(var(--c) * var(--u));
+  top: calc(var(--r) * var(--u));
 }
+.field .row { width: calc(var(--n) * var(--u)); height: var(--u); }
+.field .col { width: var(--u); height: calc(var(--n) * var(--u)); }
+.field .lane {
+  background-color: rgba(0, 0, 0, var(--lane-dark, 0.16));
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(0, 0, 0, var(--lane-stripe, 0.06)) 0 calc(var(--u) * var(--lane-stripe-w, 0.05)),
+    transparent calc(var(--u) * var(--lane-stripe-w, 0.05)) calc(var(--u) * var(--lane-stripe-p, 0.2))
+  );
+  background-size: calc(var(--n) * var(--u)) calc(var(--n) * var(--u));
+  background-position: calc(var(--c) * var(--u) * -1) calc(var(--r) * var(--u) * -1);
+  background-repeat: no-repeat;
+}
+/* Trying to move a locked line: the lane darkens for a moment and fades back. */
+.field .lane.flash { animation: lane-flash var(--lane-flash-ms, 300ms) ease-out; }
+@keyframes lane-flash {
+  from { background-color: rgba(0, 0, 0, var(--lane-flash-dark, 0.28)); }
+}
+/* Movable line under the finger (pressing / dragging) or the mouse (hover). */
+.field .glow { background: rgba(255, 255, 255, var(--glow-light, 0.18)); }
+.field .glow.hover { display: none; }
+@media (hover: hover) {
+  .field .glow.hover { display: block; }
+}
+/* Level 1: small "locked" under the lock mark, fades out. */
+.lock-note {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: calc(var(--u) * 0.04);
+  font-size: max(10px, calc(var(--u) * 0.18));
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--rock-dark);
+  pointer-events: none;
+  transition: opacity 0.4s;
+}
+.lock-note.gone { opacity: 0; }
 .pathcell {
   border-radius: 28%;
   background: var(--glow);

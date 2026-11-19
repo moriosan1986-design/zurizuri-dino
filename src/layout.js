@@ -28,6 +28,20 @@ export const LAYOUT = {
   demoEndingDelayMs: 1800, // ?demo=1: wait on the clear panel before the ending
 };
 
+// Locked lines are shown as a faint dark lane over the whole row / column;
+// movable lines light up while hovered (mouse) or pressed / dragged.
+// The numbers go to CSS variables (see BoardView.build and style.css).
+export const LANES = {
+  dark: 0.16, // locked lane: black at this opacity over land and sea
+  stripe: 0.06, // thin 45deg stripes inside the lane (not only color tells "locked")
+  stripeWidth: 0.05, // stripe line width (cells)
+  stripePeriod: 0.2, // stripe line + gap (cells)
+  flashDark: 0.28, // trying to move a locked line: the lane gets this dark...
+  flashMs: 300, // ...and fades back in this time
+  light: 0.18, // movable line under the mouse / finger: white at this opacity
+  lockNoteMs: 3000, // level 1: "locked" next to the lock marks, until the first shift or this time
+};
+
 // Dino stickers (assets/dinos/*.webp, 512x512, facing right, feet near the bottom).
 // The art is wide and low, so it is drawn a bit wider than one cell.
 export const DINO_ART = {

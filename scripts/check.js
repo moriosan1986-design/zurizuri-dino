@@ -16,8 +16,11 @@ import { parseParams } from '../src/params.js';
 import { meetPath, meetStops, walkRoutes, meetSchedule, decisiveSchedule } from '../src/meet.js';
 import { ERAS, eraOf, isEraStart, eraCssVars, dinoArtUrl } from '../src/eras.js';
 import { Sound, SOUND, scaleFreq } from '../src/sound.js';
-import { LAYOUT, MEET, DINO_ART } from '../src/layout.js';
-import { faceEachOther, walkFacing, createDino, setFacing } from '../src/view.js';
+import { LAYOUT, MEET, DINO_ART, LANES } from '../src/layout.js';
+import {
+  faceEachOther, walkFacing, createDino, setFacing,
+  BoardView, lockLanes, laneMask, liftLines, showLockNote,
+} from '../src/view.js';
 import { existsSync, readFileSync } from 'node:fs';
 
 let passed = 0;
@@ -561,7 +564,20 @@ function fakeDocument() {
       };
     }
     has(c) { return this.className.split(/\s+/).includes(c); }
-    appendChild(e) { this.children.push(e); return e; }
+    appendChild(e) { this.children.push(e); e.parent = this; return e; }
+    append(...es) { for (const e of es) this.appendChild(e); }
+    remove() { if (this.parent) this.parent.children = this.parent.children.filter((e) => e !== this); this.parent = null; }
+    setAttribute(k, v) { (this.attrs = this.attrs || {})[k] = String(v); }
+    set innerHTML(v) { this.children = []; }
+    get innerHTML() { return ''; }
+    findAll(cls) {
+      const out = [];
+      for (const ch of this.children) {
+        if (ch.has(cls)) out.push(ch);
+        out.push(...ch.findAll(cls));
+      }
+      return out;
+    }
     addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
     fire(type) { for (const fn of this.listeners[type] || []) fn({ type }); }
     find(cls) {
@@ -573,7 +589,7 @@ function fakeDocument() {
       return null;
     }
   }
-  return { createElement: (tag) => new FakeEl(tag) };
+  return { createElement: (tag) => new FakeEl(tag), createElementNS: (ns, tag) => new FakeEl(tag) };
 }
 
 test('dino sticker: falls back to the round dino when the art cannot load', () => {
@@ -605,6 +621,150 @@ test('dino sticker: falls back to the round dino when the art cannot load', () =
   assert.ok(css.includes('.dino.no-art .dino-round { display: block; }'), 'style.css shows the round dino on no-art');
   assert.ok(css.includes('.dino.no-art .dino-art { display: none; }'), 'style.css hides the broken sticker');
 });
+
+// ---- locked lanes / lit lines ----
+// Builds a BoardView on the fake document (view.js draws with the global one;
+// it stays set until the end of these checks).
+function makeView(levelNo, lang = 'en') {
+  const doc = fakeDocument();
+  globalThis.document = doc;
+  const game = new Game(LEVELS[levelNo - 1].board);
+  const root = doc.createElement('div');
+  const view = new BoardView(root, game, { onArrow() {}, onLocked() {} }, (k, v) => t(lang, k, v), {}, { lockNote: showLockNote(levelNo) });
+  return { view, root, game };
+}
+
+LEVELS.forEach((lv, i) => {
+  test(`level ${i + 1}: one lane per locked row / column, over that line; no .lockcell`, () => {
+    const { view, root, game } = makeView(i + 1);
+    view.hideLockNote();
+    const p = game.puzzle;
+    const want = [];
+    for (let k = 0; k < p.n; k++) if (k === p.a.r || k === p.b.r) want.push(`r${k}`);
+    for (let k = 0; k < p.n; k++) if (k === p.a.c || k === p.b.c) want.push(`c${k}`);
+    const lanes = root.findAll('lane');
+    assert.equal(lanes.length, want.length, 'lanes = locked rows + locked columns');
+    assert.deepEqual(lanes.map((d) => `${d.dataset.type}${d.dataset.index}`).sort(), want.sort());
+    assert.deepEqual(lockLanes(p).map((l) => `${l.type}${l.index}`).sort(), want.sort());
+    for (const d of lanes) {
+      const index = Number(d.dataset.index);
+      const r = Number(d.style.getPropertyValue('--r'));
+      const c = Number(d.style.getPropertyValue('--c'));
+      if (d.dataset.type === 'r') {
+        assert.ok(d.has('row') && !d.has('col'));
+        assert.deepEqual([r, c], [index, 0], 'row lane starts at the left edge of its row');
+      } else {
+        assert.ok(d.has('col') && !d.has('row'));
+        assert.deepEqual([r, c], [0, index], 'column lane starts at the top edge of its column');
+        assert.equal(d.style.getPropertyValue('mask-image'), '', 'column lanes are not masked');
+      }
+      assert.equal(d.style.getPropertyValue('mask-image'), laneMask(p, { type: d.dataset.type, index }));
+    }
+    assert.equal(root.findAll('lockcell').length, 0, '.lockcell is drawn');
+    assert.ok(view.field.findAll('lanes').length === 1, 'lanes are inside the field (under the dinos)');
+    assert.equal(root.findAll('glow').length, 0, 'nothing lit at start');
+  });
+});
+
+test('row lanes leave out the cells of locked columns (crossings are not twice as dark)', () => {
+  const p = parseBoard(LEVELS[0].board); // A(0,3) B(2,0): rows 0, 2 / columns 0, 3
+  assert.equal(laneMask(p, { type: 'r', index: 0 }),
+    'linear-gradient(to right, transparent 0% 25%, #000 25% 50%, #000 50% 75%, transparent 75% 100%)');
+  assert.equal(laneMask(p, { type: 'c', index: 0 }), '');
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(!css.includes('.lockcell'), 'style.css still has .lockcell');
+  assert.ok(/@media \(hover: hover\) \{\s*\.field \.glow\.hover \{ display: block; \}/.test(css), 'mouse light only with hover');
+  assert.ok(css.includes('.field .glow.hover { display: none; }'));
+  assert.equal(LANES.dark, 0.16);
+  assert.equal(LANES.stripe, 0.06);
+  assert.equal(LANES.flashDark, 0.28);
+  assert.equal(LANES.flashMs, 300);
+  assert.equal(LANES.light, 0.18);
+});
+
+test('lit lines: only the movable row / column through the cell', () => {
+  for (const lv of LEVELS) {
+    const p = parseBoard(lv.board);
+    for (let r = 0; r < p.n; r++) {
+      for (let c = 0; c < p.n; c++) {
+        const got = liftLines(p, { r, c });
+        const want = [];
+        if (!isLocked(p, 'r', r)) want.push({ type: 'r', index: r });
+        if (!isLocked(p, 'c', c)) want.push({ type: 'c', index: c });
+        assert.deepEqual(got, want, `${lv.board} cell ${r},${c}`);
+        for (const l of got) assert.equal(isLocked(p, l.type, l.index), false);
+      }
+    }
+  }
+  const p = parseBoard(LEVELS[0].board);
+  assert.deepEqual(liftLines(p, { r: 1, c: 1 }), [{ type: 'r', index: 1 }, { type: 'c', index: 1 }]);
+  assert.deepEqual(liftLines(p, { r: 0, c: 1 }), [{ type: 'c', index: 1 }]);
+  assert.deepEqual(liftLines(p, { r: 0, c: 0 }), []);
+  assert.deepEqual(liftLines(p, null), []);
+  // the view never lights a locked line, and clears on release / after the clear
+  const { view, root } = makeView(1);
+  view.hideLockNote();
+  view.setLift('press', [{ type: 'r', index: 0 }, { type: 'c', index: 1 }]);
+  assert.deepEqual(root.findAll('glow').map((d) => `${d.dataset.type}${d.dataset.index}`), ['c1']);
+  assert.ok(root.findAll('glow')[0].has('press'));
+  view.setLift('press', []);
+  assert.equal(root.findAll('glow').length, 0);
+  view.setLift('hover', liftLines(view.game.puzzle, { r: 1, c: 1 }));
+  assert.equal(root.findAll('hover').length, 2);
+  view.liftOn = false;
+  view.setLift('hover', [{ type: 'r', index: 1 }]);
+  assert.equal(root.findAll('glow').length, 0);
+});
+
+test('lit lines and the clear wave use different classes (.glow vs .lift)', () => {
+  const { view, root } = makeView(1);
+  view.hideLockNote();
+  view.setLift('press', [{ type: 'r', index: 1 }]);
+  view.setLift('hover', [{ type: 'c', index: 1 }]);
+  const glows = root.findAll('glow');
+  assert.equal(glows.length, 2);
+  for (const g of glows) assert.ok(!g.has('lift') && !g.has('tile'), 'a lit line looks like a wave tile');
+  assert.equal(root.findAll('tile').filter((d) => d.has('glow')).length, 0, '.tile got the lit-line class');
+  // the wave bounces a tile with .lift: it does not count as (or touch) a lit line
+  const tile = root.findAll('tile').find((d) => !d.has('ghost'));
+  view.liftCell({ r: Number(tile.dataset.r), c: Number(tile.dataset.c) });
+  assert.ok(tile.has('lift') && !tile.has('glow'));
+  assert.equal(root.findAll('glow').length, 2, 'the wave changed the lit lines');
+  assert.ok(root.findAll('lift').every((d) => d.has('tile') || d.has('dino')), 'something other than a tile / dino has .lift');
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(!/\.field \.lift\b/.test(css), 'style.css still styles .field .lift (it would hit the wave tiles)');
+});
+
+test('locked line: the lane darkens for a moment', () => {
+  const { view, root } = makeView(1);
+  view.hideLockNote();
+  view.shake('r', 0);
+  const lanes = root.findAll('lane');
+  assert.deepEqual(lanes.filter((d) => d.has('flash')).map((d) => `${d.dataset.type}${d.dataset.index}`), ['r0']);
+});
+
+test('"locked" note next to the lock marks on level 1 only; gone after the first shift', () => {
+  for (let i = 1; i <= LEVELS.length; i++) {
+    const { view, root, game } = makeView(i, 'ja');
+    const notes = root.findAll('lock-note');
+    if (i === 1) {
+      assert.equal(notes.length, lockLanes(game.puzzle).length, 'one note per locked line');
+      for (const d of notes) {
+        assert.equal(d.textContent, 'うごかない');
+        assert.equal(d.has('gone'), false);
+      }
+      view.animate({ type: 'c', index: 1, dir: 1 }, { ms: 0 });
+      assert.ok(notes.every((d) => d.has('gone')), 'note stays after the first shift');
+    } else {
+      assert.equal(notes.length, 0, `level ${i} shows the note`);
+    }
+    view.hideLockNote();
+  }
+  assert.equal(t('en', 'lockNote'), 'locked');
+  assert.equal(t('ja', 'lockNote'), 'うごかない');
+  assert.equal(LANES.lockNoteMs, 3000);
+});
+delete globalThis.document;
 
 // ---- all clear ----
 test('all cleared / all perfect', () => {

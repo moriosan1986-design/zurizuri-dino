@@ -1,6 +1,6 @@
 // Board drawing: arrows / locks around the field, tiles, dinos, animations.
 // Land / sea are colored per era; the dinos are stickers (round fallback).
-import { LAYOUT, MEET, DINO_ART } from './layout.js';
+import { LAYOUT, MEET, DINO_ART, LANES } from './layout.js';
 import { isLocked } from './board.js';
 import { meetSchedule, walkRoutes } from './meet.js';
 import { dinoArtUrl } from './eras.js';
@@ -17,6 +17,46 @@ export function walkFacing(from, to, current) {
   if (to.c > from.c) return 'right';
   if (to.c < from.c) return 'left';
   return current;
+}
+
+// Locked lines, one lane each: rows first, then columns ({ type, index }).
+export function lockLanes(puzzle) {
+  const lanes = [];
+  for (const type of ['r', 'c']) {
+    for (let i = 0; i < puzzle.n; i++) if (isLocked(puzzle, type, i)) lanes.push({ type, index: i });
+  }
+  return lanes;
+}
+
+// A row lane leaves out the cells where it crosses a locked column (the column
+// lane already darkens them), so the crossing is not twice as dark.
+// Returns the CSS mask for the lane ('' when nothing is left out).
+export function laneMask(puzzle, lane) {
+  if (lane.type !== 'r') return '';
+  const { n } = puzzle;
+  const pct = (k) => `${+((k / n) * 100).toFixed(4)}%`;
+  const stops = [];
+  let gaps = 0;
+  for (let c = 0; c < n; c++) {
+    const gap = isLocked(puzzle, 'c', c);
+    if (gap) gaps++;
+    stops.push(`${gap ? 'transparent' : '#000'} ${pct(c)} ${pct(c + 1)}`);
+  }
+  return gaps ? `linear-gradient(to right, ${stops.join(', ')})` : '';
+}
+
+// Movable lines through a cell (the ones that light up under the mouse / finger).
+export function liftLines(puzzle, cell) {
+  if (!cell) return [];
+  const lines = [];
+  if (!isLocked(puzzle, 'r', cell.r)) lines.push({ type: 'r', index: cell.r });
+  if (!isLocked(puzzle, 'c', cell.c)) lines.push({ type: 'c', index: cell.c });
+  return lines;
+}
+
+// The "locked" note next to the lock marks: level 1 only.
+export function showLockNote(levelNo) {
+  return levelNo === 1;
 }
 
 // One dino: <tag class="dino dino-a|b">
@@ -117,18 +157,22 @@ function lockSvg() {
 
 export class BoardView {
   // handlers: { onArrow(move), onLocked(type, index) }, t(key, vars),
-  // art: { a, b } sticker names (round dinos when missing).
-  constructor(root, game, handlers, t, art = {}) {
+  // art: { a, b } sticker names (round dinos when missing),
+  // opts: { lockNote } ("locked" next to the lock marks, see showLockNote).
+  constructor(root, game, handlers, t, art = {}, opts = {}) {
     this.root = root;
     this.game = game;
     this.n = game.n;
     this.handlers = handlers;
     this.t = t;
     this.art = art;
+    this.opts = opts;
     this.unit = 48;
     this.arrows = new Map(); // "r1+" -> button
     this.locks = new Map(); // "r1" -> [buttons]
     this.ghosts = [];
+    this.lifts = { hover: [], press: [] }; // lit movable lines
+    this.liftOn = true;
     this.build();
   }
 
@@ -141,6 +185,14 @@ export class BoardView {
     this.root.style.setProperty('--walk-ms', `${MEET.walkStepMs}ms`);
     this.root.style.setProperty('--jump-ms', `${MEET.jumpMs}ms`);
     this.root.style.setProperty('--shake-ms', `${LAYOUT.shakeMs}ms`);
+    this.root.style.setProperty('--lane-dark', LANES.dark);
+    this.root.style.setProperty('--lane-stripe', LANES.stripe);
+    this.root.style.setProperty('--lane-stripe-w', LANES.stripeWidth);
+    this.root.style.setProperty('--lane-stripe-p', LANES.stripePeriod);
+    this.root.style.setProperty('--lane-flash-dark', LANES.flashDark);
+    this.root.style.setProperty('--lane-flash-ms', `${LANES.flashMs}ms`);
+    this.root.style.setProperty('--glow-light', LANES.light);
+    this.lockNotes = [];
 
     // Arrow / lock slots around the field (slot coordinates include the frame).
     for (const type of ['r', 'c']) {
@@ -159,6 +211,14 @@ export class BoardView {
             const key = `${type}${i}`;
             if (!this.locks.has(key)) this.locks.set(key, []);
             this.locks.get(key).push(b);
+            // Level 1: a small "locked" under the first lock mark of the line.
+            if (this.opts.lockNote && dir < 0) {
+              const note = el('span', 'lock-note', this.root);
+              note.textContent = this.t('lockNote');
+              note.setAttribute('aria-hidden', 'true');
+              place(note, r, c);
+              this.lockNotes.push(note);
+            }
           } else {
             const dirName = type === 'r' ? (dir < 0 ? 'left' : 'right') : (dir < 0 ? 'up' : 'down');
             b.classList.add(dirName);
@@ -167,6 +227,12 @@ export class BoardView {
             b.setAttribute('aria-label', this.t(labelKey, { i: i + 1 }));
             b.addEventListener('click', () => this.handlers.onArrow({ type, index: i, dir }));
             this.arrows.set(`${type}${i}${dir > 0 ? '+' : '-'}`, b);
+            // Mouse over an arrow lights its line; a finger lights it while pressing.
+            const line = [{ type, index: i }];
+            b.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') this.setLift('hover', line); });
+            b.addEventListener('pointerleave', () => { this.setLift('hover', []); this.setLift('press', []); });
+            b.addEventListener('pointerdown', () => this.setLift('press', line));
+            for (const ev of ['pointerup', 'pointercancel']) b.addEventListener(ev, () => this.setLift('press', []));
           }
         }
       }
@@ -174,26 +240,25 @@ export class BoardView {
 
     this.field = el('div', 'field', this.root);
     this.tileLayer = el('div', 'layer tiles', this.field);
-    this.lockLayer = el('div', 'layer lockcells', this.field);
+    this.laneLayer = el('div', 'layer lanes', this.field);
+    this.liftLayer = el('div', 'layer glows', this.field);
     this.pathLayer = el('div', 'layer paths', this.field);
     // Dinos (and the heart) sit over the field but outside it, so a sticker
     // that reaches past the board edge is not clipped.
     this.dinoLayer = el('div', 'layer dinos', this.root);
 
-    // Rocky frame on every cell of a locked row / column (static).
-    this.lockCells = [];
-    for (let r = 0; r < n; r++) {
-      for (let c = 0; c < n; c++) {
-        const lr = isLocked(puzzle, 'r', r);
-        const lc = isLocked(puzzle, 'c', c);
-        if (!lr && !lc) continue;
-        const d = el('div', 'lockcell', this.lockLayer);
-        place(d, r, c);
-        d.dataset.r = r;
-        d.dataset.c = c;
-        this.lockCells.push(d);
+    // One faint dark lane over each locked row / column, edge to edge (static).
+    this.lanes = [];
+    for (const lane of lockLanes(puzzle)) {
+      const d = this.lineEl('lane', lane, this.laneLayer);
+      const mask = laneMask(puzzle, lane);
+      if (mask) {
+        d.style.setProperty('-webkit-mask-image', mask);
+        d.style.setProperty('mask-image', mask);
       }
+      this.lanes.push(d);
     }
+    this.attachLift();
 
     this.dinos = {};
     const facing = faceEachOther(puzzle.a, puzzle.b);
@@ -204,6 +269,76 @@ export class BoardView {
       this.dinos[name] = d;
     }
     this.renderTiles();
+    if (this.lockNotes.length) this.lockNoteTimer = setTimeout(() => this.hideLockNote(), LANES.lockNoteMs);
+  }
+
+  // A whole row / column strip in the field (lanes and lit lines).
+  lineEl(cls, line, parent) {
+    const d = el('div', `${cls} ${line.type === 'r' ? 'row' : 'col'}`, parent);
+    if (line.type === 'r') place(d, line.index, 0);
+    else place(d, 0, line.index);
+    d.dataset.type = line.type;
+    d.dataset.index = line.index;
+    return d;
+  }
+
+  // Light the movable lines of one kind: 'hover' (mouse only, see style.css)
+  // or 'press' (finger / mouse button held, or dragging). Locked lines never light.
+  setLift(kind, lines) {
+    const want = this.liftOn ? lines.filter((l) => !isLocked(this.game.puzzle, l.type, l.index)) : [];
+    const old = this.lifts[kind];
+    const same = old.length === want.length
+      && want.every((l, k) => old[k].dataset.type === l.type && Number(old[k].dataset.index) === l.index);
+    if (same) return;
+    old.forEach((d) => d.remove());
+    // class 'glow', not 'lift': .lift is the tile / dino bounce of the clear wave
+    this.lifts[kind] = want.map((l) => this.lineEl(`glow ${kind}`, l, this.liftLayer));
+  }
+
+  // Pointer on the field: mouse hover lights the movable lines through the
+  // cell; pressing lights them too, and once a drag picks its axis (the same
+  // rule as src/input.js) only the dragged line stays lit, until release.
+  attachLift() {
+    const f = this.field;
+    const puzzle = this.game.puzzle;
+    let press = null;
+    f.addEventListener('pointerdown', (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      const cell = this.cellAt(e.clientX, e.clientY);
+      if (!cell) return;
+      press = { id: e.pointerId, x0: e.clientX, y0: e.clientY, cell, axis: null };
+      this.setLift('hover', []);
+      this.setLift('press', liftLines(puzzle, cell));
+    });
+    f.addEventListener('pointermove', (e) => {
+      if (press && e.pointerId === press.id) {
+        if (press.axis) return;
+        const dx = e.clientX - press.x0;
+        const dy = e.clientY - press.y0;
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < LAYOUT.dragThresholdPx) return;
+        press.axis = Math.abs(dx) >= Math.abs(dy) ? 'r' : 'c';
+        const index = press.axis === 'r' ? press.cell.r : press.cell.c;
+        this.setLift('press', [{ type: press.axis, index }]);
+        return;
+      }
+      if (e.pointerType === 'mouse') this.setLift('hover', liftLines(puzzle, this.cellAt(e.clientX, e.clientY)));
+    });
+    const end = (e) => {
+      if (!press || e.pointerId !== press.id) return;
+      press = null;
+      this.setLift('press', []);
+      if (e.pointerType === 'mouse' && e.type === 'pointerup') {
+        this.setLift('hover', liftLines(puzzle, this.cellAt(e.clientX, e.clientY)));
+      }
+    };
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) f.addEventListener(ev, end);
+    f.addEventListener('pointerleave', () => { if (!press) this.setLift('hover', []); });
+  }
+
+  // Level 1's "locked" note fades out (after LANES.lockNoteMs or the first shift).
+  hideLockNote() {
+    clearTimeout(this.lockNoteTimer);
+    for (const d of this.lockNotes) d.classList.add('gone');
   }
 
   setUnit(u) {
@@ -239,6 +374,7 @@ export class BoardView {
   animate(move, opts = {}) {
     const decisive = !!opts.decisive;
     const ms = opts.ms != null ? opts.ms : decisive ? LAYOUT.decisiveMs : LAYOUT.animMs;
+    if (this.lockNotes.length) this.hideLockNote();
     this.renderTiles();
     const { n } = this;
     const { type, index, dir } = move;
@@ -308,12 +444,19 @@ export class BoardView {
 
   shake(type, index) {
     const cls = type === 'r' ? 'shake-x' : 'shake-y';
-    const targets = [...this.lineTiles(type, index), ...this.lockCells.filter((d) => Number(d.dataset[type]) === index)];
-    for (const t of targets) {
+    for (const t of this.lineTiles(type, index)) {
       t.classList.remove(cls);
       void t.offsetWidth;
       t.classList.add(cls);
       setTimeout(() => t.classList.remove(cls), LAYOUT.shakeMs);
+    }
+    // The lane gets a little darker for a moment.
+    for (const d of this.lanes) {
+      if (d.dataset.type !== type || Number(d.dataset.index) !== index) continue;
+      d.classList.remove('flash');
+      void d.offsetWidth;
+      d.classList.add('flash');
+      setTimeout(() => d.classList.remove('flash'), LANES.flashMs + 20);
     }
     for (const b of this.locks.get(`${type}${index}`) || []) {
       b.classList.remove('flash');
@@ -335,6 +478,9 @@ export class BoardView {
   // by the show (skipped, or reduced motion) is left to the caller.
   playMeet(path, opts = {}) {
     this.setHint(null);
+    this.setLift('hover', []);
+    this.setLift('press', []);
+    this.liftOn = false;
     this.root.classList.add('cleared');
     const reduced = !!opts.reduced;
     const perfect = !!opts.perfect;
