@@ -716,7 +716,8 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
 .ending-text {
   margin: 0;
   max-width: 34em;
-  font-size: clamp(20px, 4.4vw, 30px);
+  /* the vh cap keeps the longer text + buttons inside short landscape phones */
+  font-size: clamp(20px, min(4.4vw, 6.5vh), 30px);
   line-height: 1.6;
   font-weight: 700;
   animation: fade-in 1.4s ease-out both;
