@@ -16,10 +16,11 @@ import { parseParams } from '../src/params.js';
 import { meetPath, meetStops, walkRoutes, meetSchedule, decisiveSchedule } from '../src/meet.js';
 import { ERAS, eraOf, isEraStart, eraCssVars, dinoArtUrl } from '../src/eras.js';
 import { Sound, SOUND, scaleFreq } from '../src/sound.js';
-import { LAYOUT, MEET, DINO_ART, LANES } from '../src/layout.js';
+import { LAYOUT, MEET, DINO_ART, LANES, TITLE_BOARD } from '../src/layout.js';
 import {
   faceEachOther, walkFacing, createDino, setFacing,
   BoardView, lockLanes, laneMask, liftLines, showLockNote,
+  TitleBoard, titleBoard, titleMoves, shiftGrid, gridPath,
 } from '../src/view.js';
 import { existsSync, readFileSync } from 'node:fs';
 
@@ -763,6 +764,151 @@ test('"locked" note next to the lock marks on level 1 only; gone after the first
   assert.equal(t('en', 'lockNote'), 'locked');
   assert.equal(t('ja', 'lockNote'), 'うごかない');
   assert.equal(LANES.lockNoteMs, 3000);
+});
+
+// ---- title picture: the tiny board ----
+// A clock that only moves when told (timers run in time order).
+function fakeClock() {
+  let now = 0;
+  let nextId = 1;
+  const timers = new Map();
+  return {
+    setTimeout: (fn, ms) => { const id = nextId++; timers.set(id, { fn, at: now + ms }); return id; },
+    clearTimeout: (id) => timers.delete(id),
+    pending: () => timers.size,
+    advance(ms) {
+      const end = now + ms;
+      for (;;) {
+        let id = null;
+        for (const [k, v] of timers) if (v.at <= end && (id === null || v.at < timers.get(id).at)) id = k;
+        if (id === null) break;
+        const { fn, at } = timers.get(id);
+        timers.delete(id);
+        now = at;
+        fn();
+      }
+      now = end;
+    },
+  };
+}
+
+function makeTitle(reduced) {
+  const doc = fakeDocument();
+  globalThis.document = doc;
+  const root = doc.createElement('div');
+  const clock = fakeClock();
+  const tb = new TitleBoard(root, { a: 'coelophysis', b: 'plateosaurus' }, { reduced, clock });
+  return { tb, root, clock };
+}
+const tileSet = (root) => root.findAll('tile').filter((d) => !d.has('ghost'))
+  .map((d) => `${d.dataset.r},${d.dataset.c}`).sort();
+
+test('shiftGrid is the board.js shift (same result as shiftCells on square boards)', () => {
+  for (const lv of LEVELS) {
+    const p = parseBoard(lv.board);
+    for (const type of ['r', 'c']) {
+      for (let i = 0; i < p.n; i++) {
+        for (const dir of [1, -1]) {
+          const mv = { type, index: i, dir };
+          assert.deepEqual(shiftGrid(p.cells, p.n, p.n, mv), shiftCells(p.cells, p.n, mv), `${lv.board} ${formatMove(mv)}`);
+        }
+      }
+    }
+    assert.deepEqual(gridPath(p.cells, p.n, p.n, p.a, p.b), findPath(p.cells, p.n, p.a, p.b));
+  }
+  // non-square: a column of 2 wraps over 2 rows, a row of 5 over 5 columns
+  assert.deepEqual(shiftGrid([1, 0, 0, 0, 0, 0, 0, 1, 0, 0], 2, 5, { type: 'c', index: 2, dir: -1 }), [1, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(shiftGrid([1, 0, 0, 0, 0, 0, 0, 0, 0, 0], 2, 5, { type: 'r', index: 0, dir: -1 }), [0, 0, 0, 0, 1, 0, 0, 0, 0, 0]);
+});
+
+test('title board: 2 rows x 5, middle of the top row is sea; the slide up connects it all', () => {
+  const tb = titleBoard();
+  assert.equal(tb.rows, 2);
+  assert.equal(tb.cols, 5);
+  assert.equal(tb.cells.length, 10);
+  assert.deepEqual(tb.a, { r: 0, c: 0 });
+  assert.deepEqual(tb.b, { r: 0, c: 4 });
+  assert.deepEqual(tb.cells.slice(0, 5), [1, 1, 0, 1, 1], 'top row: land land sea land land');
+  assert.equal(tb.cells[5 + 2], 1, 'bottom row middle is land');
+  assert.equal(gridPath(tb.cells, 2, 5, tb.a, tb.b), null, 'connected at the start');
+  const { up, down } = titleMoves();
+  assert.deepEqual(up, { type: 'c', index: 2, dir: -1 });
+  // the main rule: the column is movable (no dino on it), the dinos' row / columns are not
+  assert.equal(isLocked(tb, 'c', up.index), false);
+  assert.equal(isLocked(tb, 'r', 0), true);
+  const after = shiftGrid(tb.cells, 2, 5, up);
+  assert.deepEqual(after.slice(0, 5), [1, 1, 1, 1, 1], 'top row all land after the slide');
+  assert.equal(after[5 + 2], 0, 'the sea went down to the bottom row');
+  const path = gridPath(after, 2, 5, tb.a, tb.b);
+  assert.deepEqual(path, [0, 1, 2, 3, 4].map((c) => ({ r: 0, c })));
+  assert.deepEqual(shiftGrid(after, 2, 5, down), tb.cells, 'slide down: back to the start');
+  assert.equal(TITLE_BOARD.unitPx, 64);
+  assert.equal(TITLE_BOARD.waitMs, 1200);
+  assert.equal(TITLE_BOARD.holdMs, 1800);
+  assert.equal(TITLE_BOARD.lowerOpacity, 0.5);
+});
+
+test('title board view: slides up, lights, heart, holds, slides back, loops; no sound', () => {
+  const { tb, root, clock } = makeTitle(false);
+  assert.deepEqual(tileSet(root), ['0,0', '0,1', '0,3', '0,4', '1,2']);
+  assert.equal(root.findAll('dino').length, 2);
+  assert.ok(root.findAll('veil').length === 1, 'the lower row is faint');
+  assert.equal(root.style.getPropertyValue('--tb-lower'), '0.5');
+  assert.equal(root.style.getPropertyValue('--tb-max'), '64px');
+  tb.start();
+  clock.advance(TITLE_BOARD.waitMs - 1);
+  assert.deepEqual(tileSet(root), ['0,0', '0,1', '0,3', '0,4', '1,2'], 'moved before the wait');
+  clock.advance(1);
+  assert.deepEqual(tileSet(root), ['0,0', '0,1', '0,2', '0,3', '0,4'], 'top row all land after the slide');
+  const moving = root.findAll('tile').filter((d) => Number(d.dataset.c) === 2);
+  assert.ok(moving.length && moving.every((d) => d.style.transition.includes(`${LAYOUT.animMs}ms`)), 'same speed as a shift');
+  assert.ok(moving[0].style.transition.includes(LAYOUT.shiftEase.join(', ')), 'same overshoot as a shift');
+  clock.advance(1000);
+  assert.equal(root.findAll('pathcell').length, 5, 'path lit');
+  assert.equal(root.findAll('heart').length, 1, 'heart shown');
+  clock.advance(TITLE_BOARD.holdMs);
+  assert.equal(root.findAll('heart').length, 0, 'heart gone when apart');
+  assert.equal(root.findAll('pathcell').length, 0);
+  assert.deepEqual(tileSet(root), ['0,0', '0,1', '0,3', '0,4', '1,2'], 'back to the start');
+  assert.ok(tb.pending() > 0, 'the loop goes on');
+  clock.advance(TITLE_BOARD.waitMs + LAYOUT.animMs);
+  assert.deepEqual(tileSet(root), ['0,0', '0,1', '0,2', '0,3', '0,4'], 'second round');
+});
+
+test('title board: reduced motion shows the connected picture and starts no timers', () => {
+  const { tb, root, clock } = makeTitle(true);
+  tb.start();
+  assert.deepEqual(tileSet(root), ['0,0', '0,1', '0,2', '0,3', '0,4']);
+  assert.equal(root.findAll('pathcell').length, 5);
+  assert.ok(root.findAll('pathcell').every((d) => d.has('still')));
+  assert.equal(root.findAll('heart').length, 1);
+  assert.ok(root.find('heart').has('still'));
+  assert.equal(clock.pending(), 0, 'timers with reduced motion');
+  assert.equal(tb.pending(), 0);
+  clock.advance(60000);
+  assert.deepEqual(tileSet(root), ['0,0', '0,1', '0,2', '0,3', '0,4'], 'it moved');
+});
+
+test('title board: leaving the title stops the loop (no timers left)', () => {
+  for (const wait of [0, TITLE_BOARD.waitMs + 50, TITLE_BOARD.waitMs + 600, 5000]) {
+    const { tb, root, clock } = makeTitle(false);
+    tb.start();
+    clock.advance(wait);
+    tb.stop();
+    assert.equal(clock.pending(), 0, `timers left after stop at ${wait} ms`);
+    const before = tileSet(root);
+    clock.advance(20000);
+    assert.deepEqual(tileSet(root), before, 'moved after stop');
+    tb.start();
+    assert.equal(clock.pending(), 0, 'restarted after stop');
+  }
+  // main.js: the title screen hands stop() to show() as its cleanup
+  const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.ok(/show\('title', node, \(\) => mini\.stop\(\)\)/.test(src), 'main.js does not stop the title loop');
+  assert.ok(src.includes("{ reduced: reducedMotion() }"), 'main.js does not pass reduced motion');
+  assert.ok(!/title-land/.test(src), 'old green bar still in main.js');
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(!css.includes('.title-land'), 'old green bar still in style.css');
 });
 delete globalThis.document;
 

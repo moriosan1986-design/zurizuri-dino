@@ -42,6 +42,21 @@ export const LANES = {
   lockNoteMs: 3000, // level 1: "locked" next to the lock marks, until the first shift or this time
 };
 
+// Title picture: a tiny board (2 rows x 5 columns) whose middle column slides
+// up to connect the two dinos, then back down, over and over (src/view.js
+// TitleBoard). The slide uses LAYOUT.animMs / shiftEase, the light wave MEET.
+export const TITLE_BOARD = {
+  top: 'A#.#B', // upper row: middle is sea, the dinos are not connected
+  bottom: '..#..', // lower row (faint): its middle land comes up
+  shift: 2, // the column that slides
+  unitPx: 64, // one cell on big screens (CSS shrinks it on small screens)
+  headroom: 0.3, // cells kept above the upper row (sticker heads, heart)
+  lowerOpacity: 0.5, // the lower row is drawn this faint
+  heartRow: 0.35, // heart position (rows from the top; .heart is drawn 0.78 rows up)
+  waitMs: 1200, // apart, before the column slides up
+  holdMs: 1800, // connected (heart shown), before it slides back down
+};
+
 // Dino stickers (assets/dinos/*.webp, 512x512, facing right, feet near the bottom).
 // The art is wide and low, so it is drawn a bit wider than one cell.
 export const DINO_ART = {

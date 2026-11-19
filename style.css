@@ -89,27 +89,51 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   padding: 12px;
   text-align: center;
 }
+/* Title picture: a tiny board (src/view.js TitleBoard, numbers in src/layout.js
+   TITLE_BOARD). The art takes the height left over by the title / buttons, up
+   to (rows + headroom) cells of --tb-max, so the title screen never scrolls;
+   one cell (--u) is the largest that fits in it. Decoration only: no input. */
 .title-art {
   position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  max-height: calc(var(--tb-max, 64px) * (var(--tb-rows, 2) + var(--tb-head, 0.3)));
   display: flex;
-  align-items: center;
-  gap: 0;
-  height: min(16vh, 96px);
+  align-items: flex-end;
+  justify-content: center;
+  pointer-events: none;
 }
-.title-art .title-land {
-  width: min(28vh, 160px);
-  height: min(8vh, 44px);
-  background: var(--land);
-  border-radius: 12px;
-  margin: 0 -6px;
+.board.mini-board {
+  /* fallback without container units: rough fit from the viewport */
+  --u: max(12px, min(var(--tb-max, 64px), calc((100vw - 48px) / (var(--tb-cols, 5) + 0.2)), calc((100vh - 360px) / (var(--tb-rows, 2) + var(--tb-head, 0.3)))));
+  width: calc(var(--tb-cols, 5) * var(--u));
+  height: calc(var(--tb-rows, 2) * var(--u));
 }
-.title-art .dino {
-  position: relative;
-  inset: auto;
-  flex: none;
-  width: min(12vh, 72px);
-  height: min(12vh, 72px);
-  z-index: 1;
+@supports (height: 1cqh) {
+  .title-art { container-type: size; }
+  .board.mini-board {
+    --u: min(var(--tb-max, 64px), calc(100cqw / (var(--tb-cols, 5) + 0.2)), calc(100cqh / (var(--tb-rows, 2) + var(--tb-head, 0.3))));
+  }
+}
+.board.mini-board .field,
+.board.mini-board > .layer.dinos {
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+}
+.board.mini-board .field { cursor: default; touch-action: auto; }
+/* the lower row is faint: the page color over it (1 - --tb-lower) */
+.board.mini-board .veil {
+  position: absolute;
+  left: 0;
+  top: calc(var(--r) * var(--u));
+  width: 100%;
+  height: calc((var(--tb-rows, 2) - var(--r)) * var(--u));
+  background: var(--bg);
+  opacity: calc(1 - var(--tb-lower, 0.5));
+  pointer-events: none;
 }
 .game-title { margin: 0; font-size: clamp(30px, min(9vw, 9vh), 64px); letter-spacing: 0.02em; }
 .byline { margin: 0; font-size: 15px; opacity: 0.75; }

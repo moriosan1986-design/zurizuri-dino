@@ -1,7 +1,7 @@
 // Board drawing: arrows / locks around the field, tiles, dinos, animations.
 // Land / sea are colored per era; the dinos are stickers (round fallback).
-import { LAYOUT, MEET, DINO_ART, LANES } from './layout.js';
-import { isLocked } from './board.js';
+import { LAYOUT, MEET, DINO_ART, LANES, TITLE_BOARD } from './layout.js';
+import { isLocked, findPath } from './board.js';
 import { meetSchedule, walkRoutes } from './meet.js';
 import { dinoArtUrl } from './eras.js';
 
@@ -630,5 +630,258 @@ export class BoardView {
     const r = Math.floor((y - rect.top) / this.unit);
     if (r < 0 || c < 0 || r >= this.n || c >= this.n) return null;
     return { r, c };
+  }
+}
+
+// ---------- title picture: the tiny board ----------
+
+// The title board from layout.js TITLE_BOARD: { rows, cols, cells, a, b }
+// (cells row-major, 1 = land; A / B stand on land, as in parseBoard).
+export function titleBoard() {
+  const lines = [TITLE_BOARD.top, TITLE_BOARD.bottom];
+  const cols = lines[0].length;
+  const cells = [];
+  let a = null;
+  let b = null;
+  lines.forEach((line, r) => {
+    for (let c = 0; c < cols; c++) {
+      const ch = line[c];
+      cells.push(ch === '.' ? 0 : 1);
+      if (ch === 'A') a = { r, c };
+      if (ch === 'B') b = { r, c };
+    }
+  });
+  return { rows: lines.length, cols, cells, a, b };
+}
+
+// The two slides of the title loop: the middle column up (connects), then down.
+export function titleMoves() {
+  return {
+    up: { type: 'c', index: TITLE_BOARD.shift, dir: -1 },
+    down: { type: 'c', index: TITLE_BOARD.shift, dir: 1 },
+  };
+}
+
+// One line shifted by one cell with wrap-around on a rows x cols grid: the
+// same rule as shiftCells in board.js (which is the square case).
+export function shiftGrid(cells, rows, cols, move) {
+  const out = cells.slice();
+  const { type, index, dir } = move;
+  const len = type === 'r' ? cols : rows;
+  for (let k = 0; k < len; k++) {
+    const from = ((k - dir) % len + len) % len;
+    if (type === 'r') out[index * cols + k] = cells[index * cols + from];
+    else out[k * cols + index] = cells[from * cols + index];
+  }
+  return out;
+}
+
+// Land path A -> B on a rows x cols grid (board.js findPath on the grid padded
+// to a square with sea), or null when not connected.
+export function gridPath(cells, rows, cols, a, b) {
+  const n = Math.max(rows, cols);
+  const sq = new Array(n * n).fill(0);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) sq[r * n + c] = cells[r * cols + c];
+  }
+  return findPath(sq, n, a, b);
+}
+
+// The tiny board on the title (decoration only: aria-hidden on the title art,
+// no input, no sound). Loop: apart -> waitMs -> the column slides up (the
+// shift speed / overshoot of the game) -> the path lights as a wave -> heart
+// -> holdMs -> slides back down (heart gone) -> again.
+// root: the .title-art element; art: { a, b } sticker names;
+// opts: { reduced (connected picture with the heart, no timers at all),
+//         clock ({ setTimeout, clearTimeout }, for the Node checks) }.
+// Call start() once it is on the page, stop() when the screen changes.
+export class TitleBoard {
+  constructor(root, art = {}, opts = {}) {
+    this.board = titleBoard();
+    this.cells = this.board.cells.slice();
+    this.moves = titleMoves();
+    this.reduced = !!opts.reduced;
+    this.clock = opts.clock || {
+      setTimeout: (fn, ms) => setTimeout(fn, ms),
+      clearTimeout: (id) => clearTimeout(id),
+    };
+    this.timers = new Set();
+    this.stopped = false;
+    this.heart = null;
+    this.build(root, art);
+  }
+
+  build(root, art) {
+    const { rows, cols, a, b } = this.board;
+    root.style.setProperty('--tb-max', `${TITLE_BOARD.unitPx}px`);
+    root.style.setProperty('--tb-rows', rows);
+    root.style.setProperty('--tb-cols', cols);
+    root.style.setProperty('--tb-head', TITLE_BOARD.headroom);
+    root.style.setProperty('--tb-lower', TITLE_BOARD.lowerOpacity);
+    const wrap = el('div', 'board mini-board', root);
+    wrap.style.setProperty('--lift-ms', `${MEET.pathLiftMs}ms`);
+    wrap.style.setProperty('--lift-px', `${MEET.pathLiftPx}px`);
+    this.root = wrap;
+    this.field = el('div', 'field', wrap);
+    this.tileLayer = el('div', 'layer tiles', this.field);
+    this.pathLayer = el('div', 'layer paths', this.field);
+    // The lower row(s) are faint: a veil in the page color over them.
+    this.veil = el('div', 'veil', this.field);
+    place(this.veil, 1, 0);
+    this.dinoLayer = el('div', 'layer dinos', wrap);
+    this.dinos = {};
+    const facing = faceEachOther(a, b);
+    for (const [name, pos] of [['a', a], ['b', b]]) {
+      const d = createDino(document, name, art[name], { facing: facing[name] });
+      place(d, pos.r, pos.c);
+      d.dataset.r = pos.r;
+      d.dataset.c = pos.c;
+      this.dinoLayer.appendChild(d);
+      this.dinos[name] = d;
+    }
+    this.renderTiles();
+  }
+
+  start() {
+    if (this.stopped) return;
+    if (this.reduced) {
+      this.showConnected();
+      return;
+    }
+    this.apart();
+  }
+
+  stop() {
+    this.stopped = true;
+    for (const id of this.timers) this.clock.clearTimeout(id);
+    this.timers.clear();
+  }
+
+  // Timers still waiting (the Node checks look at this).
+  pending() {
+    return this.timers.size;
+  }
+
+  at(ms, fn) {
+    if (this.stopped) return;
+    const id = this.clock.setTimeout(() => {
+      this.timers.delete(id);
+      if (!this.stopped) fn();
+    }, ms);
+    this.timers.add(id);
+  }
+
+  path() {
+    const { rows, cols, a, b } = this.board;
+    return gridPath(this.cells, rows, cols, a, b);
+  }
+
+  apart() {
+    this.at(TITLE_BOARD.waitMs, () => this.connect());
+  }
+
+  connect() {
+    this.slide(this.moves.up);
+    const path = this.path() || [];
+    const sched = meetSchedule(path.length);
+    sched.light.forEach((ms, i) => this.at(LAYOUT.animMs + ms, () => this.light(path[i], true)));
+    const heartAt = LAYOUT.animMs + sched.pathMs + MEET.pauseAfterPathMs;
+    this.at(heartAt, () => this.showHeart(true));
+    this.at(heartAt + TITLE_BOARD.holdMs, () => this.separate());
+  }
+
+  separate() {
+    this.clearShow();
+    this.slide(this.moves.down);
+    this.at(LAYOUT.animMs, () => this.apart());
+  }
+
+  // prefers-reduced-motion: the connected picture (path lit, heart), still.
+  showConnected() {
+    const { rows, cols } = this.board;
+    this.cells = shiftGrid(this.cells, rows, cols, this.moves.up);
+    this.renderTiles();
+    for (const p of this.path() || []) this.light(p, false);
+    this.showHeart(false);
+  }
+
+  renderTiles() {
+    const { rows, cols } = this.board;
+    this.tileLayer.innerHTML = '';
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (!this.cells[r * cols + c]) continue;
+        const t = el('div', 'tile', this.tileLayer);
+        place(t, r, c);
+        t.dataset.r = r;
+        t.dataset.c = c;
+      }
+    }
+  }
+
+  // Same slide as BoardView.animate (state first, tiles come in from the old
+  // place, a wrapping land cell is also drawn leaving the other side).
+  slide(move) {
+    const { rows, cols } = this.board;
+    this.cells = shiftGrid(this.cells, rows, cols, move);
+    this.renderTiles();
+    const { type, index, dir } = move;
+    const key = type === 'r' ? 'r' : 'c';
+    const els = [...this.tileLayer.children].filter((t) => Number(t.dataset[key]) === index);
+    const len = type === 'r' ? cols : rows;
+    const wrapK = dir > 0 ? 0 : len - 1;
+    const wrapCell = type === 'r' ? index * cols + wrapK : wrapK * cols + index;
+    if (this.cells[wrapCell]) {
+      const g = el('div', 'tile ghost', this.tileLayer);
+      const k = dir > 0 ? len : -1;
+      if (type === 'r') place(g, index, k);
+      else place(g, k, index);
+      els.push(g);
+      this.at(LAYOUT.animMs + 20, () => g.remove());
+    }
+    const tf = `${type === 'r' ? 'translateX' : 'translateY'}(calc(var(--u) * ${-dir}))`;
+    for (const e of els) {
+      e.style.transition = 'none';
+      e.style.transform = tf;
+    }
+    void this.field.offsetWidth; // apply the start position before animating
+    const ease = `cubic-bezier(${LAYOUT.shiftEase.join(', ')})`;
+    for (const e of els) {
+      e.style.transition = `transform ${LAYOUT.animMs}ms ${ease}`;
+      e.style.transform = '';
+    }
+  }
+
+  // One path cell lights; `wave`: it (and a dino on it) goes up and back.
+  light(p, wave) {
+    const d = el('div', wave ? 'pathcell wave' : 'pathcell still', this.pathLayer);
+    place(d, p.r, p.c);
+    if (!wave) return;
+    const targets = [...this.tileLayer.children].filter((t) => Number(t.dataset.r) === p.r && Number(t.dataset.c) === p.c);
+    for (const dino of Object.values(this.dinos)) {
+      if (Number(dino.dataset.r) === p.r && Number(dino.dataset.c) === p.c) targets.push(dino);
+    }
+    for (const t of targets) {
+      t.classList.remove('lift');
+      void t.offsetWidth;
+      t.classList.add('lift');
+      this.at(MEET.pathLiftMs + 20, () => t.classList.remove('lift'));
+    }
+  }
+
+  // The heart between the two dinos.
+  showHeart(animate) {
+    if (this.heart) return;
+    const { a, b } = this.board;
+    const h = el('div', animate ? 'heart' : 'heart still', this.dinoLayer);
+    place(h, TITLE_BOARD.heartRow, (a.c + b.c) / 2);
+    h.appendChild(heartSvg());
+    this.heart = h;
+  }
+
+  clearShow() {
+    this.pathLayer.innerHTML = '';
+    if (this.heart) this.heart.remove();
+    this.heart = null;
   }
 }
