@@ -6,7 +6,7 @@ import { isLocked, parseSolution } from './board.js';
 import { BoardView, TitleBoard, createDino, showLockNote } from './view.js';
 import { attachDrag, attachKeys } from './input.js';
 import { LAYOUT, MEET } from './layout.js';
-import { t as translate, detectLang } from './i18n.js';
+import { t as translate, detectLang, clearLines } from './i18n.js';
 import { parseParams } from './params.js';
 import {
   loadSave, writeSave, clearSave, recordClear, continueLevel, allCleared, allPerfect,
@@ -392,8 +392,7 @@ function startLevel(levelNo, opts = {}) {
     const card = h('div', { class: 'clear-card' }, [
       perfect ? h('div', { class: 'clear-crown drop', html: CROWN_SVG }) : null,
       h('h2', { class: 'clear-title', text: t('clear') }),
-      h('p', { class: 'clear-result', text: t('result', { n: moves, m: data.min }) }),
-      perfect ? h('p', { class: 'clear-perfect', text: t('perfect') }) : null,
+      ...clearLines(moves, data.min).map((l) => h('p', { class: l.cls, text: t(l.key, l.vars) })),
       ending ? h('p', { class: 'clear-all', text: t('allClear') }) : null,
       h('div', { class: 'clear-buttons' }, [
         ending || !isLast ? (() => {
