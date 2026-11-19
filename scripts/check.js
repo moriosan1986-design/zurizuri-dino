@@ -252,7 +252,8 @@ test('en and ja have the same keys, none empty', () => {
   for (const lang of LANGS) {
     for (const k of en) assert.ok(STRINGS[lang][k].trim().length > 0, `${lang}.${k} is empty`);
   }
-  assert.equal(t('en', 'result', { n: 4, m: 3 }), '4 moves (min 3)');
+  assert.equal(t('en', 'result', { n: 4, m: 3 }), 'Solved in 4 moves (best is 3)');
+  assert.equal(t('ja', 'result', { n: 4, m: 3 }), '4回でクリア（最少は3回）');
   assert.equal(detectLang('ja-JP'), 'ja');
   assert.equal(detectLang('en-US'), 'en');
   assert.equal(detectLang(undefined), 'en');
