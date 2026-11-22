@@ -57,7 +57,8 @@ export function attachDrag(field, opts) {
   field.addEventListener('lostpointercapture', end);
 }
 
-// handlers: { undo(), restart(), back() } ; active() tells if play screen is up.
+// handlers: { undo(), restart(), hint(), back() }; each returns true when it
+// did something (then the key's default action is stopped).
 export function attachKeys(target, handlers) {
   target.addEventListener('keydown', (e) => {
     if (e.altKey) return;
@@ -66,6 +67,8 @@ export function attachKeys(target, handlers) {
       if (handlers.undo()) e.preventDefault();
     } else if (k === 'r' && !e.ctrlKey && !e.metaKey) {
       if (handlers.restart()) e.preventDefault();
+    } else if (k === 'h' && !e.ctrlKey && !e.metaKey) {
+      if (handlers.hint && handlers.hint()) e.preventDefault();
     } else if (e.key === 'Escape') {
       if (handlers.back()) e.preventDefault();
     }

@@ -12,6 +12,9 @@ export const STRINGS = {
     undo: 'Undo',
     restart: 'Restart',
     toLevels: 'Levels',
+    hintButton: 'Hint',
+    hintClear: 'Cleared with a hint',
+    hintNone: 'Try starting over',
     hint: 'Shift to connect',
     clear: 'They met!',
     result: '{n} moves',
@@ -49,6 +52,9 @@ export const STRINGS = {
     undo: '1 手もどす',
     restart: 'さいしょから',
     toLevels: '面えらび',
+    hintButton: 'ヒント',
+    hintClear: 'ヒントを使ってクリア',
+    hintNone: 'やりなおしてみよう',
     hint: 'ずらして つなごう',
     clear: 'あえた！',
     result: '{n}回',
@@ -84,13 +90,13 @@ export function detectLang(navLang) {
 
 // The text lines of the clear card under the title, in order:
 // the move count, then "perfect" (fewest moves) or "tryBest" (more than that).
-export function clearLines(moves, min) {
-  return [
-    { key: 'result', vars: { n: moves }, cls: 'clear-result' },
-    moves <= min
-      ? { key: 'perfect', vars: {}, cls: 'clear-perfect' }
-      : { key: 'tryBest', vars: { m: min }, cls: 'clear-try' },
-  ];
+// With a hint used, the fewest moves get "hintClear" instead of "perfect".
+export function clearLines(moves, min, hinted = false) {
+  let second;
+  if (moves > min) second = { key: 'tryBest', vars: { m: min }, cls: 'clear-try' };
+  else if (hinted) second = { key: 'hintClear', vars: {}, cls: 'clear-hint' };
+  else second = { key: 'perfect', vars: {}, cls: 'clear-perfect' };
+  return [{ key: 'result', vars: { n: moves }, cls: 'clear-result' }, second];
 }
 
 export function t(lang, key, vars = {}) {
