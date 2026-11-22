@@ -17,6 +17,9 @@ export const SOUND = {
   fanfare: 0.32, // "perfect": three rising notes after the meeting notes
   fanfareGapS: 0.11, // s between fanfare notes
   click: 0.18,
+  drift: 0.3, // drift map "zuzutt": low and quiet
+  driftPitch: 62, // Hz, low rumble of the drifting continents
+  driftDur: 0.7, // s
   ambient: 0.05, // wave-like noise during play (very quiet)
   ambientSwell: 0.035, // how much the waves swell up and down
   ambientRateHz: 0.11, // one swell every ~9 s
@@ -224,6 +227,17 @@ export class Sound {
         this.tone(f, i * g, last ? 0.5 : 0.14, { type: 'triangle', gain: SOUND.fanfare });
         this.tone(f * 2, i * g, last ? 0.25 : 0.08, { type: 'sine', gain: SOUND.fanfare * 0.2 });
       });
+    });
+  }
+
+  // Drift map: the continents move, a low, soft "zuzutt" (two dragging pulses).
+  drift() {
+    this.play(() => {
+      const d = SOUND.driftDur;
+      const p = SOUND.driftPitch;
+      this.burst(0, d * 0.45, { gain: SOUND.drift, f0: 380, f1: 120 });
+      this.burst(d * 0.4, d * 0.6, { gain: SOUND.drift * 0.8, f0: 300, f1: 80 });
+      this.tone(p, 0, d, { type: 'triangle', gain: SOUND.drift * 0.9, to: p * 0.65, attack: 0.06 });
     });
   }
 

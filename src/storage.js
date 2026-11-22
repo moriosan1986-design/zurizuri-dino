@@ -2,8 +2,11 @@
 export const SAVE_KEY = 'zurizuri-dino:v1';
 
 export function emptySave() {
-  return { cleared: {}, perfect: {}, lang: null, last: 1, sound: true };
+  // mapSeen: the drift-map stage (1-4, src/drift-map.js) last shown on the level select.
+  return { cleared: {}, perfect: {}, lang: null, last: 1, sound: true, mapSeen: 1 };
 }
+
+const MAP_STAGES = 4; // = STAGE_COUNT in src/drift-map.js (checked by scripts/check.js)
 
 function cleanFlags(obj) {
   const out = {};
@@ -27,6 +30,9 @@ export function loadSave(storage) {
     if (parsed.lang === 'en' || parsed.lang === 'ja') data.lang = parsed.lang;
     if (Number.isInteger(parsed.last) && parsed.last >= 1) data.last = parsed.last;
     if (parsed.sound === false) data.sound = false; // sound is ON unless saved OFF
+    if (Number.isInteger(parsed.mapSeen) && parsed.mapSeen >= 1 && parsed.mapSeen <= MAP_STAGES) {
+      data.mapSeen = parsed.mapSeen;
+    }
   } catch (e) {
     return emptySave();
   }

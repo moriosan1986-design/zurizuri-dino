@@ -14,12 +14,13 @@ import {
 } from './storage.js';
 import { ERAS, eraOf, isEraStart, eraCssVars } from './eras.js';
 import { Sound } from './sound.js';
+import { DriftMap, driftStage, STAGE_COUNT } from './drift-map.js';
 
 const storage = (() => {
   try { return window.localStorage; } catch (e) { return null; }
 })();
 
-const params = parseParams(window.location.search, LEVEL_COUNT);
+const params = parseParams(window.location.search, LEVEL_COUNT, STAGE_COUNT);
 if (params.reset) clearSave(storage);
 const save = loadSave(storage);
 let lang = params.lang || save.lang || detectLang(navigator.language);
@@ -166,8 +167,25 @@ function showTitle() {
   mini.start();
 }
 
+// The drift map: the stage comes from the clears (?map=N shows stage N).
+// A stage not shown before drifts in once from the last one seen; it is saved
+// right away, so it does not play again (even if the screen is left early).
+function levelsMap() {
+  const stage = params.map || driftStage(save.cleared);
+  let from = null;
+  if (!params.map && stage > save.mapSeen) {
+    from = save.mapSeen;
+    save.mapSeen = stage;
+    persist();
+  }
+  return new DriftMap(document, {
+    stage, from, t, reduced: reducedMotion(), onDrift: () => sound.drift(),
+  });
+}
+
 function showLevels() {
   applyLangToDocument();
+  const map = levelsMap();
   const groups = h('div', { class: 'era-groups' });
   const next = continueLevel(save, LEVEL_COUNT);
   for (const era of ERAS) {
@@ -205,9 +223,11 @@ function showLevels() {
       button(t('back'), showTitle, 'btn small back'),
       h('h2', { text: t('selectLevel') }),
     ]),
+    map.el,
     groups,
   ]);
-  show('levels', node);
+  show('levels', node, () => map.stop());
+  map.start();
 }
 
 // ---------- play ----------
@@ -545,7 +565,10 @@ function startLevel(levelNo, opts = {}) {
 function showEnding() {
   applyLangToDocument();
   const perfect = allPerfect(save, LEVEL_COUNT);
+  // The continents as they are today, small.
+  const map = new DriftMap(document, { stage: STAGE_COUNT, t, small: true });
   const node = h('div', { class: 'screen ending' }, [
+    map.el,
     h('p', { class: 'ending-text', text: t('endingText') }),
     perfect ? h('p', { class: 'ending-perfect' }, [
       h('span', { class: 'mark', html: CROWN_SVG }),
