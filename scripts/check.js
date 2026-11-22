@@ -23,6 +23,10 @@ import {
   BoardView, lockLanes, laneMask, liftLines, showLockNote,
   TitleBoard, titleBoard, titleMoves, shiftGrid, gridPath,
 } from '../src/view.js';
+import {
+  DriftMap, DRIFT, STAGES, STAGE_COUNT, CONTINENTS, driftStage, stageShapes, stageColors,
+  smoothPath, curvePoints, easeInOut, mixColor,
+} from '../src/drift-map.js';
 import { existsSync, readFileSync } from 'node:fs';
 
 let passed = 0;
@@ -459,8 +463,11 @@ test('clear card: fewest moves -> perfect, no tryBest; more -> tryBest with the 
 
 // ---- params ----
 test('URL parameters', () => {
-  assert.deepEqual(parseParams('?level=5&lang=ja&demo=1', 20), { level: 5, lang: 'ja', reset: false, demo: true });
-  assert.deepEqual(parseParams('?reset', 20), { level: null, lang: null, reset: true, demo: false });
+  assert.deepEqual(parseParams('?level=5&lang=ja&demo=1', 20), { level: 5, lang: 'ja', reset: false, demo: true, map: null });
+  assert.deepEqual(parseParams('?reset', 20), { level: null, lang: null, reset: true, demo: false, map: null });
+  assert.equal(parseParams('?map=3', 20).map, 3);
+  assert.equal(parseParams('?map=4', 20, 4).map, 4);
+  for (const bad of ['?map=0', '?map=5', '?map=2.5', '?map=x', '?map']) assert.equal(parseParams(bad, 20).map, null, bad);
   assert.equal(parseParams('?level=99', 20).level, null);
   assert.equal(parseParams('?level=abc', 20).level, null);
   assert.equal(parseParams('?lang=fr', 20).lang, null);
@@ -972,6 +979,7 @@ function fakeClock() {
   let nextId = 1;
   const timers = new Map();
   return {
+    now: () => now,
     setTimeout: (fn, ms) => { const id = nextId++; timers.set(id, { fn, at: now + ms }); return id; },
     clearTimeout: (id) => timers.delete(id),
     pending: () => timers.size,
@@ -1109,6 +1117,183 @@ test('title board: leaving the title stops the loop (no timers left)', () => {
   const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
   assert.ok(!css.includes('.title-land'), 'old green bar still in style.css');
 });
+
+// ---- drift map ----
+test('drift map stage: 1 + eras fully cleared in order', () => {
+  assert.equal(STAGE_COUNT, 4);
+  const upTo = (n) => { const c = {}; for (let i = 1; i <= n; i++) c[i] = true; return c; };
+  assert.equal(driftStage({}), 1);
+  assert.equal(driftStage(undefined), 1);
+  assert.equal(driftStage(upTo(5)), 1);
+  assert.equal(driftStage(upTo(6)), 2, 'Triassic (1-6) all cleared');
+  assert.equal(driftStage(upTo(12)), 2);
+  assert.equal(driftStage(upTo(13)), 3, 'Jurassic (7-13) too');
+  assert.equal(driftStage(upTo(19)), 3);
+  assert.equal(driftStage(upTo(20)), 4, 'all 20');
+  const noTriassic = upTo(20);
+  delete noTriassic[3];
+  assert.equal(driftStage(noTriassic), 1, 'a later era alone does not move the map');
+});
+
+test('drift map: four stages with texts, seven continents with a path each, colors from the eras', () => {
+  assert.deepEqual(STAGES.map((s) => s.stage), [1, 2, 3, 4]);
+  const want = {
+    en: ['Triassic · 230 million years ago', 'Jurassic · 170 million years ago', 'Cretaceous · 90 million years ago', 'Today'],
+    ja: ['三畳紀・2億3000万年前', 'ジュラ紀・1億7000万年前', '白亜紀・9000万年前', 'いま'],
+  };
+  for (const lang of LANGS) assert.deepEqual(STAGES.map((s) => t(lang, s.key)), want[lang], lang);
+  assert.equal(CONTINENTS.length, 7);
+  for (const st of STAGES) {
+    for (const id of Object.keys(st.place)) assert.ok(CONTINENTS.some((c) => c.id === id), `stage ${st.stage}: unknown ${id}`);
+    const shapes = stageShapes(st.stage);
+    assert.equal(shapes.length, 7);
+    for (const s of shapes) {
+      const d = smoothPath(s.pts);
+      assert.match(d, /^M[-\d. ]+( C[-\d. ]+){8} Z$/, `stage ${st.stage} ${s.id}: ${d}`);
+      assert.ok(!d.includes('NaN'));
+      for (const [x, y] of s.pts) {
+        assert.ok(x >= -5 && x <= DRIFT.viewW + 5 && y >= -5 && y <= DRIFT.viewH + 5, `stage ${st.stage} ${s.id} outside the map (${x}, ${y})`);
+      }
+    }
+  }
+  for (let i = 0; i < 3; i++) {
+    const c = stageColors(i + 1);
+    assert.equal(c.land, ERAS[i].colors.land);
+    assert.equal(c.sea, ERAS[i].colors.sea);
+  }
+  assert.deepEqual(stageColors(4), { sea: '#3d8fd6', land: '#5cb85c', landEdge: '#3f8f3f' }, 'today: green land');
+  assert.equal(mixColor('#000000', '#ffffff', 0.5), '#808080');
+  assert.equal(easeInOut(0), 0);
+  assert.equal(easeInOut(1), 1);
+  assert.equal(easeInOut(0.5), 0.5);
+  assert.ok(easeInOut(0.1) < 0.1 && easeInOut(0.9) > 0.9, 'slow start and slow stop');
+});
+
+// Do two drawn continents overlap? (a point of one curve inside the other)
+function inside([x, y], poly) {
+  let inn = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inn = !inn;
+  }
+  return inn;
+}
+function touching(stage) {
+  const curves = Object.fromEntries(stageShapes(stage).map((s) => [s.id, curvePoints(s.pts)]));
+  return (a, b) => curves[a].some((p) => inside(p, curves[b])) || curves[b].some((p) => inside(p, curves[a]));
+}
+
+test('drift map shapes: Pangaea is one land; it splits north / south; the Atlantic opens; today all apart', () => {
+  const ids = CONTINENTS.map((c) => c.id);
+  // stage 1: every continent reaches every other through touching ones
+  const t1 = touching(1);
+  const seen = new Set([ids[0]]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const a of ids) if (!seen.has(a) && [...seen].some((b) => t1(a, b))) { seen.add(a); grew = true; }
+  }
+  assert.deepEqual([...seen].sort(), [...ids].sort(), 'Pangaea falls apart');
+  // stage 2: the north (North America, Eurasia) has come away from the south
+  const t2 = touching(2);
+  for (const n of ['northAmerica', 'eurasia']) {
+    for (const s of ['southAmerica', 'africa', 'india', 'antarctica', 'australia']) assert.equal(t2(n, s), false, `stage 2: ${n} touches ${s}`);
+  }
+  assert.ok(t2('southAmerica', 'africa'), 'stage 2: the south is still one');
+  // stage 3: South America has left Africa, India is on its own
+  const t3 = touching(3);
+  assert.equal(t3('southAmerica', 'africa'), false, 'stage 3: South Atlantic not open');
+  for (const o of ids) if (o !== 'india') assert.equal(t3('india', o), false, `stage 3: India touches ${o}`);
+  // today: the Atlantic is wide open
+  const t4 = touching(4);
+  for (const [a, b] of [['southAmerica', 'africa'], ['northAmerica', 'eurasia'], ['northAmerica', 'africa'], ['australia', 'antarctica']]) {
+    assert.equal(t4(a, b), false, `today: ${a} touches ${b}`);
+  }
+});
+
+// Fake clock with animation frames (16 ms) for the drift.
+function driftClock() {
+  const c = fakeClock();
+  return { ...c, frame: (fn) => c.setTimeout(fn, 16), cancelFrame: (id) => c.clearTimeout(id) };
+}
+const mapPaths = (m) => m.landPaths.map((p) => p.attrs.d);
+
+test('drift map: drifts once from the old stage to the new (1.5 s, slow in / out), caption changes; no timers after', () => {
+  const doc = fakeDocument();
+  const clock = driftClock();
+  let drifts = 0;
+  const m = new DriftMap(doc, { stage: 2, from: 1, t: (k) => t('ja', k), clock, onDrift: () => drifts++ });
+  assert.equal(m.caption.textContent, '三畳紀・2億3000万年前', 'old stage first');
+  assert.deepEqual(mapPaths(m), stageShapes(1).map((s) => smoothPath(s.pts)));
+  assert.equal(m.edgePaths.length, 7);
+  assert.equal(m.el.style.getPropertyValue('--map-sea'), ERAS[0].colors.sea);
+  assert.equal(m.start(), true);
+  clock.advance(DRIFT.delayMs - 1);
+  assert.equal(drifts, 0, 'moved before the old map was seen');
+  clock.advance(1);
+  assert.equal(drifts, 1, '"zuzutt" when the drift begins');
+  assert.ok(m.el.has('drifting'));
+  clock.advance(DRIFT.ms / 2);
+  const mid = mapPaths(m);
+  assert.notDeepEqual(mid, stageShapes(1).map((s) => smoothPath(s.pts)), 'not moving');
+  assert.notDeepEqual(mid, stageShapes(2).map((s) => smoothPath(s.pts)), 'jumped');
+  assert.equal(m.caption.textContent, '三畳紀・2億3000万年前');
+  clock.advance(DRIFT.ms / 2 + 20);
+  assert.deepEqual(mapPaths(m), stageShapes(2).map((s) => smoothPath(s.pts)), 'did not arrive');
+  assert.equal(m.caption.textContent, 'ジュラ紀・1億7000万年前');
+  assert.equal(m.el.dataset.stage, '2');
+  assert.equal(m.el.style.getPropertyValue('--map-land'), ERAS[1].colors.land);
+  assert.ok(!m.el.has('drifting'));
+  assert.equal(m.pending(), 0);
+  assert.equal(clock.pending(), 0);
+  assert.equal(m.start(), false, 'a second drift');
+  assert.equal(DRIFT.ms, 1500);
+  // no `from`: today's map, no drift, no timers (ending)
+  const still = new DriftMap(doc, { stage: 4, t: (k) => t('en', k), clock, small: true });
+  assert.equal(still.start(), false);
+  assert.equal(clock.pending(), 0);
+  assert.ok(still.el.has('small'));
+  assert.equal(still.caption.textContent, 'Today');
+  // reduced motion: switches at once, still says "zuzutt"
+  let r = 0;
+  const red = new DriftMap(doc, { stage: 3, from: 2, t: (k) => t('en', k), clock, reduced: true, onDrift: () => r++ });
+  assert.equal(red.start(), true);
+  assert.equal(clock.pending(), 0, 'timers with reduced motion');
+  assert.equal(red.caption.textContent, 'Cretaceous · 90 million years ago');
+  assert.deepEqual(mapPaths(red), stageShapes(3).map((s) => smoothPath(s.pts)));
+  assert.equal(r, 1);
+  // leaving mid-drift stops it
+  for (const wait of [0, DRIFT.delayMs + 300]) {
+    const s = new DriftMap(doc, { stage: 4, from: 1, clock });
+    s.start();
+    clock.advance(wait);
+    s.stop();
+    assert.equal(clock.pending(), 0, `timers left after stop at ${wait} ms`);
+  }
+});
+
+test('drift map: mapSeen saved (1-4), broken values -> 1; main.js drifts only to a stage not seen', () => {
+  assert.equal(emptySave().mapSeen, 1);
+  const st = fakeStorage();
+  const d = loadSave(st);
+  assert.equal(d.mapSeen, 1);
+  d.mapSeen = 3;
+  writeSave(st, d);
+  assert.equal(loadSave(st).mapSeen, 3);
+  for (const bad of ['0', '5', '2.5', '"2"', 'null', '[]', '{}']) {
+    assert.equal(loadSave(fakeStorage({ [SAVE_KEY]: `{"mapSeen":${bad}}` })).mapSeen, 1, bad);
+  }
+  assert.equal(loadSave(fakeStorage({ [SAVE_KEY]: '{"mapSeen":4}' })).mapSeen, STAGE_COUNT);
+  const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.ok(/if \(!params\.map && stage > save\.mapSeen\) \{\s*from = save\.mapSeen;\s*save\.mapSeen = stage;\s*persist\(\);/.test(src), 'main.js: mapSeen not saved when the drift plays');
+  assert.ok(src.includes("show('levels', node, () => map.stop());"), 'main.js: the drift is not stopped when leaving');
+  assert.ok(src.includes('onDrift: () => sound.drift()'), 'main.js: no "zuzutt"');
+  assert.ok(src.includes('new DriftMap(document, { stage: STAGE_COUNT, t, small: true })'), 'main.js: no small map on the ending');
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(css.includes('height: min(120px, 18dvh, calc((100vw - 24px) * 0.3));'), 'style.css: map height');
+  assert.ok(SOUND.drift > 0 && SOUND.drift <= SOUND.shift, '"zuzutt" is quiet');
+  assert.ok(SOUND.driftPitch < SOUND.colPitch, '"zuzutt" is low');
+});
 delete globalThis.document;
 
 // ---- all clear ----
@@ -1176,7 +1361,7 @@ test('sound works without AudioContext (node) and never throws', () => {
     x.shift('r'); x.shift('c'); x.undo('r'); x.locked();
     x.snap('r'); x.snap('c'); x.rewind('r');
     for (let i = 0; i < 8; i++) x.pathNote(i);
-    x.meet(); x.fanfare(); x.click();
+    x.meet(); x.fanfare(); x.click(); x.drift();
     x.setEnabled(false); x.setEnabled(true);
     x.setAmbient(false);
   };
@@ -1204,7 +1389,7 @@ test('sound: nothing before the first tap, then plays; OFF also stops the waves'
   assert.equal(s.ambient, null, 'ambient stops when OFF');
   const off = log.started;
   s.shift('r'); s.meet(); s.click();
-  s.snap('r'); s.fanfare(); s.rewind('c');
+  s.snap('r'); s.fanfare(); s.rewind('c'); s.drift();
   assert.equal(log.started, off, 'no sound while OFF');
   s.setEnabled(true);
   assert.ok(s.ambient, 'ambient back when ON again');
@@ -1221,7 +1406,7 @@ test('sound: nothing before the first tap, then plays; OFF also stops the waves'
 
 // ---- browser modules at least parse (the whole import graph is parsed
 // before evaluation, so only a SyntaxError means broken code here) ----
-for (const file of ['../src/main.js', '../src/view.js', '../src/input.js', '../src/sound.js', '../src/meet.js', '../src/eras.js']) {
+for (const file of ['../src/main.js', '../src/view.js', '../src/input.js', '../src/sound.js', '../src/meet.js', '../src/eras.js', '../src/drift-map.js']) {
   let err = null;
   try {
     await import(file);
