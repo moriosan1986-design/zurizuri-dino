@@ -104,6 +104,18 @@ export function setFacing(d, facing) {
   d.classList.toggle('face-left', facing === 'left');
 }
 
+// Land joining a dino's island ("pop"): each cell bounces once with a soft
+// white glow, nearest first, one after another.
+export const POP = {
+  ms: 250, // one bounce / glow
+  staggerMs: 40, // between two cells
+};
+
+// When each of `count` cells pops (ms after the slide ends).
+export function popDelays(count) {
+  return Array.from({ length: count }, (_, k) => k * POP.staggerMs);
+}
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 function el(tag, cls, parent) {
@@ -173,6 +185,7 @@ export class BoardView {
     this.ghosts = [];
     this.lifts = { hover: [], press: [] }; // lit movable lines
     this.liftOn = true;
+    this.popTimers = [];
     this.build();
   }
 
@@ -192,6 +205,7 @@ export class BoardView {
     this.root.style.setProperty('--lane-flash-dark', LANES.flashDark);
     this.root.style.setProperty('--lane-flash-ms', `${LANES.flashMs}ms`);
     this.root.style.setProperty('--glow-light', LANES.light);
+    this.root.style.setProperty('--pop-ms', `${POP.ms}ms`);
     this.lockNotes = [];
 
     // Arrow / lock slots around the field (slot coordinates include the frame).
@@ -243,6 +257,7 @@ export class BoardView {
     this.laneLayer = el('div', 'layer lanes', this.field);
     this.liftLayer = el('div', 'layer glows', this.field);
     this.pathLayer = el('div', 'layer paths', this.field);
+    this.popLayer = el('div', 'layer pops', this.field);
     // Dinos (and the heart) sit over the field but outside it, so a sticker
     // that reaches past the board edge is not clipped.
     this.dinoLayer = el('div', 'layer dinos', this.root);
@@ -375,6 +390,7 @@ export class BoardView {
     const decisive = !!opts.decisive;
     const ms = opts.ms != null ? opts.ms : decisive ? LAYOUT.decisiveMs : LAYOUT.animMs;
     if (this.lockNotes.length) this.hideLockNote();
+    this.stopPop(); // the tiles are drawn anew: pops still waiting are dropped
     this.renderTiles();
     const { n } = this;
     const { type, index, dir } = move;
@@ -404,6 +420,39 @@ export class BoardView {
     const ghosts = this.ghosts;
     setTimeout(() => ghosts.forEach((g) => g.remove()), ms + 20);
     if (decisive && !opts.reduced) setTimeout(() => this.bump(move), ms);
+  }
+
+  // Land that joined a dino's island (cells [{ r, c }], nearest first, see
+  // game.js joinedCells): call right after the slide ends. Each cell bounces
+  // (a little bigger and back) with a white glow, POP.staggerMs apart.
+  // opts: { reduced } -> the glow only, no bounce.
+  pop(cells, opts = {}) {
+    this.stopPop();
+    const reduced = !!opts.reduced;
+    popDelays(cells.length).forEach((ms, k) => {
+      const p = cells[k];
+      const go = () => {
+        const g = el('div', 'popglow', this.popLayer);
+        place(g, p.r, p.c);
+        this.popTimers.push(setTimeout(() => g.remove(), POP.ms + 20));
+        if (reduced) return;
+        for (const t of this.tileLayer.children) {
+          if (Number(t.dataset.r) !== p.r || Number(t.dataset.c) !== p.c || t.classList.contains('ghost')) continue;
+          t.classList.remove('pop');
+          void t.offsetWidth;
+          t.classList.add('pop');
+          this.popTimers.push(setTimeout(() => t.classList.remove('pop'), POP.ms + 20));
+        }
+      };
+      if (ms === 0) go();
+      else this.popTimers.push(setTimeout(go, ms));
+    });
+  }
+
+  stopPop() {
+    this.popTimers.forEach(clearTimeout);
+    this.popTimers = [];
+    if (this.popLayer) this.popLayer.innerHTML = '';
   }
 
   // The whole board nudges once in the shift direction (the decisive snap).

@@ -234,7 +234,7 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   height: calc((var(--n) + 2) * var(--u));
   flex: none;
 }
-.slot, .field .tile, .pathcell, .board .dino, .lock-note {
+.slot, .field .tile, .pathcell, .popglow, .board .dino, .lock-note {
   position: absolute;
   left: calc(var(--c) * var(--u));
   top: calc(var(--r) * var(--u));
@@ -358,6 +358,16 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
 .pathcell.wave { animation: path-wave var(--lift-ms, 180ms) ease-out; }
 .field .tile.lift,
 .board .dino.lift { animation: lift var(--lift-ms, 180ms) ease-in-out; }
+/* Land joined a dino's island ("pop", src/view.js POP): the tile bounces a
+   little bigger and back, a soft white glow comes up over it and fades. */
+.field .tile.pop { animation: tile-pop var(--pop-ms, 250ms) ease-out; }
+.popglow {
+  border-radius: 28%;
+  background: rgba(255, 255, 255, 0.75);
+  box-shadow: 0 0 calc(var(--u) * 0.25) rgba(255, 255, 255, 0.9);
+  opacity: 0;
+  animation: pop-glow var(--pop-ms, 250ms) ease-out;
+}
 /* Decisive snap: the whole board nudges once in the shift direction. */
 .board.bump { animation: bump var(--bump-ms, 120ms) ease-out; }
 /* Confetti ("perfect" only): small squares falling over the board. */
@@ -528,6 +538,15 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
 @keyframes lift {
   0%, 100% { transform: translateY(0); }
   45% { transform: translateY(calc(var(--lift-px, 6px) * -1)); }
+}
+@keyframes tile-pop {
+  0%, 100% { transform: scale(1); }
+  40% { transform: scale(1.14); }
+}
+@keyframes pop-glow {
+  0% { opacity: 0; }
+  35% { opacity: 0.8; }
+  100% { opacity: 0; }
 }
 @keyframes bump {
   0%, 100% { transform: translate(0, 0); }
@@ -818,6 +837,7 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   .clear-crown.drop .crown { animation: none; }
   .clear-perfect { animation: none; }
   .board.bump, .pathcell.wave, .field .tile.lift, .board .dino.lift { animation: none; }
+  .field .tile.pop { animation: none; } /* the glow only, no bounce */
   .dino .dino-art { transition: none; }
   .board .confetti { display: none; }
   .ending-text, .ending-perfect, .ending .menu { animation: none; }
