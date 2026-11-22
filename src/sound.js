@@ -17,6 +17,10 @@ export const SOUND = {
   fanfare: 0.32, // "perfect": three rising notes after the meeting notes
   fanfareGapS: 0.11, // s between fanfare notes
   click: 0.18,
+  pop: 0.3, // land joined a dino's island: a small bright "po"
+  popPitch: 880, // Hz (A5), for one joined cell
+  popStep: 0.04, // each more cell: this much higher (ratio) ...
+  popMaxSteps: 5, // ... up to this many steps
   drift: 0.3, // drift map "zuzutt": low and quiet
   driftPitch: 62, // Hz, low rumble of the drifting continents
   driftDur: 0.7, // s
@@ -35,6 +39,13 @@ export function scaleFreq(i, root = SOUND.scaleRoot) {
   const oct = Math.floor(i / MAJOR.length);
   const semi = MAJOR[i % MAJOR.length] + 12 * oct;
   return root * Math.pow(2, semi / 12);
+}
+
+// Pitch of the "po" for `count` joined cells: SOUND.popPitch for one, a step
+// higher for each more (capped at SOUND.popMaxSteps steps).
+export function popFreq(count) {
+  const steps = Math.max(0, Math.min(SOUND.popMaxSteps, Math.floor(count) - 1));
+  return SOUND.popPitch * (1 + SOUND.popStep * steps);
 }
 
 function defaultCtor() {
@@ -238,6 +249,16 @@ export class Sound {
       this.burst(0, d * 0.45, { gain: SOUND.drift, f0: 380, f1: 120 });
       this.burst(d * 0.4, d * 0.6, { gain: SOUND.drift * 0.8, f0: 300, f1: 80 });
       this.tone(p, 0, d, { type: 'triangle', gain: SOUND.drift * 0.9, to: p * 0.65, attack: 0.06 });
+    });
+  }
+
+  // Land joined a dino's island: one small bright "po" (however many cells),
+  // a little higher when more cells joined.
+  pop(count = 1) {
+    this.play(() => {
+      const f = popFreq(count);
+      this.tone(f, 0, 0.09, { type: 'sine', gain: SOUND.pop, to: f * 1.5, attack: 0.003 });
+      this.tone(f * 2, 0, 0.04, { type: 'triangle', gain: SOUND.pop * 0.2, attack: 0.002 });
     });
   }
 

@@ -1,6 +1,35 @@
 // Play state for one level: current cells, move history, undo / restart.
-import { parseBoard, canShift, shiftCells, invertMove, findPath, isConnected } from './board.js';
+import {
+  parseBoard, canShift, shiftCells, invertMove, findPath, isConnected, islandOf, cellAfter,
+} from './board.js';
 import { LAYOUT } from './layout.js';
+
+// Land that joined a dino's island with `move` ("pop" cells). `before` is the
+// board before the move; the land cells are followed through the move (a cell
+// on the moved line is the same piece of land one step on), so a piece that
+// was already in A's or B's island before does not count, wherever it went.
+// Returns [{ r, c }] (positions after the move), nearest to a dino first
+// (steps over land in the new island, then row, then column).
+export function joinedCells(before, n, move, a, b) {
+  const after = shiftCells(before, n, move);
+  const was = new Set();
+  for (const dino of [a, b]) for (const i of islandOf(before, n, dino).keys()) was.add(i);
+  const near = new Map(); // index after -> steps from the nearer dino
+  for (const dino of [a, b]) {
+    for (const [i, d] of islandOf(after, n, dino)) {
+      if (!near.has(i) || d < near.get(i)) near.set(i, d);
+    }
+  }
+  const out = [];
+  for (let i = 0; i < n * n; i++) {
+    if (!before[i]) continue;
+    const j = cellAfter(i, n, move);
+    if (was.has(i) || !near.has(j)) continue;
+    out.push({ r: Math.floor(j / n), c: j % n, d: near.get(j) });
+  }
+  out.sort((p, q) => p.d - q.d || p.r - q.r || p.c - q.c);
+  return out.map(({ r, c }) => ({ r, c }));
+}
 
 // Restart winds the moves back one by one: gap between two of them and the
 // total time. Many moves step faster so the total stays within rewindMaxMs.

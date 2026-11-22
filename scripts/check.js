@@ -2,11 +2,11 @@
 import assert from 'node:assert/strict';
 import {
   parseBoard, parseMove, parseSolution, formatMove, canShift, isLocked,
-  legalMoves, shiftCells, isConnected, findPath,
+  legalMoves, shiftCells, isConnected, findPath, islandOf, cellAfter,
 } from '../src/board.js';
 import { solve, hintFor, findHint, HINT_MAX_DEPTH } from '../src/solver.js';
 import { attachKeys } from '../src/input.js';
-import { Game, rewindTiming } from '../src/game.js';
+import { Game, rewindTiming, joinedCells } from '../src/game.js';
 import { LEVELS } from '../src/levels.js';
 import {
   SAVE_KEY, loadSave, writeSave, recordClear, emptySave, clearSave, continueLevel,
@@ -16,12 +16,12 @@ import { STRINGS, LANGS, t, detectLang, clearLines } from '../src/i18n.js';
 import { parseParams } from '../src/params.js';
 import { meetPath, meetStops, walkRoutes, meetSchedule, decisiveSchedule } from '../src/meet.js';
 import { ERAS, eraOf, isEraStart, eraCssVars, dinoArtUrl } from '../src/eras.js';
-import { Sound, SOUND, scaleFreq } from '../src/sound.js';
+import { Sound, SOUND, scaleFreq, popFreq } from '../src/sound.js';
 import { LAYOUT, MEET, DINO_ART, LANES, TITLE_BOARD } from '../src/layout.js';
 import {
   faceEachOther, walkFacing, createDino, setFacing,
   BoardView, lockLanes, laneMask, liftLines, showLockNote,
-  TitleBoard, titleBoard, titleMoves, shiftGrid, gridPath,
+  TitleBoard, titleBoard, titleMoves, shiftGrid, gridPath, POP, popDelays,
 } from '../src/view.js';
 import {
   DriftMap, DRIFT, STAGES, STAGE_COUNT, driftStage, globeUrl, turnAt, easeInOut,
@@ -1383,6 +1383,115 @@ test('sound: nothing before the first tap, then plays; OFF also stops the waves'
   assert.ok(Math.abs(scaleFreq(0) - 523.25) < 0.01);
   assert.ok(Math.abs(scaleFreq(7) - 1046.5) < 0.01, 'one octave up after 7 notes');
   assert.ok(scaleFreq(2) > scaleFreq(1) && scaleFreq(1) > scaleFreq(0));
+});
+
+// ---- land joining a dino's island ("pop") ----
+// joinedCells from a board text and a move (dinos from the text).
+const joinedFor = (text, mv) => {
+  const p = parseBoard(text);
+  return joinedCells(p.cells, p.n, parseMove(mv), p.a, p.b);
+};
+
+test('island: land joined up / down / left / right, with steps from the start', () => {
+  const p = parseBoard('A#.. / .##. / #... / ...B');
+  const isl = islandOf(p.cells, 4, p.a);
+  assert.deepEqual([...isl.entries()].sort((x, y) => x[0] - y[0]), [[0, 0], [1, 1], [5, 2], [6, 3]]);
+  assert.equal(isl.has(8), false, '(2,0) is its own island (no diagonals)');
+  assert.equal(islandOf(p.cells, 4, { r: 0, c: 2 }).size, 0, 'sea has no island');
+  // findPath still finds the same shortest paths
+  assert.equal(findPath(p.cells, 4, p.a, { r: 1, c: 2 }).length, 4);
+});
+
+test('cellAfter follows a cell through a shift (with wrap-around)', () => {
+  const n = 4;
+  assert.equal(cellAfter(1 * n + 3, n, parseMove('r1+')), 1 * n + 0, 'row right wraps to the left end');
+  assert.equal(cellAfter(1 * n + 0, n, parseMove('r1-')), 1 * n + 3);
+  assert.equal(cellAfter(0 * n + 2, n, parseMove('c2-')), 3 * n + 2, 'column up wraps to the bottom');
+  assert.equal(cellAfter(2 * n + 1, n, parseMove('c1+')), 3 * n + 1);
+  assert.equal(cellAfter(2 * n + 2, n, parseMove('c1+')), 2 * n + 2, 'other cells stay');
+  // the same rule as shiftCells: every cell ends where cellAfter says
+  const p = parseBoard(LEVELS[19].board);
+  for (const mv of legalMoves(p)) {
+    const after = shiftCells(p.cells, p.n, mv);
+    for (let i = 0; i < p.n * p.n; i++) assert.equal(after[cellAfter(i, p.n, mv)], p.cells[i]);
+  }
+});
+
+test('pop: a moved piece of land that joins an island counts', () => {
+  // (1,2) slides under (0,1): joins A's island
+  assert.deepEqual(joinedFor('A#.. / ..#. / .... / ...B', 'r1-'), [{ r: 1, c: 1 }]);
+  // wrapping in from the far end next to A
+  assert.deepEqual(joinedFor('A... / ...# / .... / ...B', 'r1+'), [{ r: 1, c: 0 }]);
+  // B's island counts too
+  assert.deepEqual(joinedFor('A... / .... / #... / ...B', 'r2-'), [{ r: 2, c: 3 }]);
+});
+
+test('pop: land is followed through the move, not the board position', () => {
+  // row 1 slides right: (1,2) is a new place in A's island, but the land on it
+  // is the piece from (1,1), which was in the island already
+  assert.deepEqual(joinedFor('A#.. / ##.. / .... / ...B', 'r1+'), []);
+  // level 1, r1+: each piece of row 1 goes to a new place, still in an island
+  // (B's (1,0) moves next to A: it was in an island before, so it does not count)
+  assert.deepEqual(joinedFor(LEVELS[0].board, 'r1+'), []);
+  assert.deepEqual(joinedFor(LEVELS[0].board, 'r1-'), []);
+});
+
+test('pop: land leaving an island shows nothing; still land does join through a bridge', () => {
+  const g = new Game(LEVELS[0].board); // .##A / #.#. / B... / ....
+  let before = g.cells;
+  g.shift(parseMove('c2+')); // A's land breaks off
+  assert.deepEqual(joinedCells(before, g.n, parseMove('c2+'), g.puzzle.a, g.puzzle.b), []);
+  before = g.cells;
+  g.shift(parseMove('c2-')); // back: the column and (0,1), which did not move, join A
+  assert.deepEqual(joinedCells(before, g.n, parseMove('c2-'), g.puzzle.a, g.puzzle.b),
+    [{ r: 0, c: 2 }, { r: 0, c: 1 }, { r: 1, c: 2 }], 'nearest to A first');
+  // a move that changes no island: nothing
+  assert.deepEqual(joinedFor('A... / .... / .#.. / ...B', 'r2+'), []);
+});
+
+test('pop: several cells are ordered nearest to a dino first', () => {
+  // column 1 slides up: (0,1) is next to A, (1,1) one step further
+  assert.deepEqual(joinedFor('A... / .#.. / .#.. / ...B', 'c1-'), [{ r: 0, c: 1 }, { r: 1, c: 1 }]);
+  // row 2 slides right: (2,3) is next to B, (2,2) one step further
+  assert.deepEqual(joinedFor('A... / .... / .##. / ...B', 'r2+'), [{ r: 2, c: 3 }, { r: 2, c: 2 }]);
+});
+
+test('pop view: the cell bounces with a glow; reduced motion glows only; a new slide drops it', () => {
+  const { view, root } = makeView(1);
+  view.hideLockNote();
+  assert.deepEqual(popDelays(3), [0, 40, 80]);
+  assert.equal(POP.ms, 250);
+  view.pop([{ r: 0, c: 1 }]);
+  const tile = root.findAll('tile').find((d) => d.dataset.r === 0 && d.dataset.c === 1);
+  assert.ok(tile.has('pop'), 'the tile did not bounce');
+  assert.equal(root.findAll('popglow').length, 1);
+  view.animate({ type: 'c', index: 1, dir: 1 }, { ms: 0 });
+  assert.equal(root.findAll('popglow').length, 0, 'glow stays after the next slide');
+  view.pop([{ r: 0, c: 2 }], { reduced: true });
+  const t2 = root.findAll('tile').find((d) => d.dataset.r === 0 && d.dataset.c === 2);
+  assert.equal(t2.has('pop'), false, 'reduced motion: no bounce');
+  assert.equal(root.findAll('popglow').length, 1, 'reduced motion: the glow still shows');
+  view.stopPop();
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(css.includes('.field .tile.pop { animation: none; }'), 'reduced motion keeps the bounce');
+});
+
+test('pop sound: one bright note, a little higher for more cells', () => {
+  const { Ctx, log } = fakeAudio();
+  const s = new Sound({ AudioCtor: Ctx });
+  s.unlock();
+  const before = log.started;
+  s.pop(3);
+  assert.ok(log.started > before, 'pop sound plays');
+  s.setEnabled(false);
+  const off = log.started;
+  s.pop(1);
+  assert.equal(log.started, off, 'no pop while OFF');
+  assert.equal(popFreq(1), SOUND.popPitch);
+  assert.ok(popFreq(2) > popFreq(1) && popFreq(3) > popFreq(2));
+  assert.ok(popFreq(2) / popFreq(1) < 1.1, 'only a little higher');
+  assert.equal(popFreq(50), popFreq(SOUND.popMaxSteps + 1), 'capped');
+  new Sound().pop(2); // no AudioContext: silent
 });
 
 // ---- browser modules at least parse (the whole import graph is parsed

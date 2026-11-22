@@ -1,6 +1,6 @@
 // Dino Drift / ずりずりダイノ — app entry: screens, play loop, saving.
 import { LEVELS, LEVEL_COUNT } from './levels.js';
-import { Game, rewindTiming } from './game.js';
+import { Game, rewindTiming, joinedCells } from './game.js';
 import { decisiveSchedule } from './meet.js';
 import { isLocked, parseSolution, formatMove } from './board.js';
 import { findHint } from './solver.js';
@@ -372,13 +372,18 @@ function startLevel(levelNo, opts = {}) {
       const act = state.queue.shift();
       let anim = null;
       let decisive = false;
+      let joined = []; // land that joined a dino's island ("pop", shifts only)
       if (act.kind === 'shift') {
         // Decided before moving: does this move connect the two dinos?
         decisive = game.wouldClear(act.move);
+        const before = game.cells;
         if (game.shift(act.move)) {
           anim = act.move;
           dropHint();
-          if (!decisive) sound.shift(anim.type);
+          if (!decisive) {
+            sound.shift(anim.type);
+            joined = joinedCells(before, game.n, anim, game.puzzle.a, game.puzzle.b);
+          }
         } else {
           decisive = false;
           lockedFeedback(act.move.type, act.move.index);
@@ -423,8 +428,16 @@ function startLevel(levelNo, opts = {}) {
         state.busy = true;
         later(() => {
           state.busy = false;
-          if (game.isCleared()) onClear();
-          else pump();
+          if (game.isCleared()) {
+            onClear();
+            return;
+          }
+          // Land joined a dino's island: it pops right after the slide.
+          if (joined.length) {
+            view.pop(joined, { reduced: reducedMotion() });
+            sound.pop(joined.length);
+          }
+          pump();
         }, LAYOUT.animMs);
       }
     }

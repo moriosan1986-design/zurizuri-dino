@@ -80,6 +80,50 @@ export function shiftCells(cells, n, move) {
   return out;
 }
 
+// Where the cell at flat index `i` is after `move` (the same rule as
+// shiftCells: cells on the moved line go one step, wrapping; others stay).
+export function cellAfter(i, n, move) {
+  const r = Math.floor(i / n);
+  const c = i % n;
+  const { type, index, dir } = move;
+  if (type === 'r' && r === index) return r * n + ((c + dir) % n + n) % n;
+  if (type === 'c' && c === index) return (((r + dir) % n + n) % n) * n + c;
+  return i;
+}
+
+// Up / down / left / right neighbours of flat index `cur` (edges do not wrap).
+export function neighbours(cur, n) {
+  const r = Math.floor(cur / n);
+  const c = cur % n;
+  const next = [];
+  if (r > 0) next.push(cur - n);
+  if (r < n - 1) next.push(cur + n);
+  if (c > 0) next.push(cur - 1);
+  if (c < n - 1) next.push(cur + 1);
+  return next;
+}
+
+// The island of `from` ({ r, c }): every land cell joined to it up / down /
+// left / right. Returns a Map flat index -> steps from `from` (0 for itself),
+// in the order the cells were reached; empty when `from` is sea.
+export function islandOf(cells, n, from) {
+  const start = from.r * n + from.c;
+  const dist = new Map();
+  if (!cells[start]) return dist;
+  dist.set(start, 0);
+  const queue = [start];
+  for (let qi = 0; qi < queue.length; qi++) {
+    const cur = queue[qi];
+    for (const nb of neighbours(cur, n)) {
+      if (cells[nb] && !dist.has(nb)) {
+        dist.set(nb, dist.get(cur) + 1);
+        queue.push(nb);
+      }
+    }
+  }
+  return dist;
+}
+
 // Shortest path of land cells from A to B (4-neighbour). Returns an array of
 // { r, c } including both ends, or null if not connected.
 export function findPath(cells, n, a, b) {
@@ -92,14 +136,7 @@ export function findPath(cells, n, a, b) {
   for (let qi = 0; qi < queue.length; qi++) {
     const cur = queue[qi];
     if (cur === goal) break;
-    const r = Math.floor(cur / n);
-    const c = cur % n;
-    const next = [];
-    if (r > 0) next.push(cur - n);
-    if (r < n - 1) next.push(cur + n);
-    if (c > 0) next.push(cur - 1);
-    if (c < n - 1) next.push(cur + 1);
-    for (const nb of next) {
+    for (const nb of neighbours(cur, n)) {
       if (cells[nb] && prev[nb] === -1) {
         prev[nb] = cur;
         queue.push(nb);
