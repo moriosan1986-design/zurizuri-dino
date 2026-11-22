@@ -30,9 +30,27 @@ export const SOUND = {
   rowPitch: 150, // Hz, base of the shift "thud" for rows
   colPitch: 118, // Hz, columns a little lower
   scaleRoot: 523.25, // C5, first lit path cell
+  moveNote: 0.2, // small scale note on each move (under the shift "thud")
+  moveRoot: 261.63, // C4: one octave below the path notes
+  moveNoteDur: 0.18, // s
 };
 
+// Note for the `moves`-th move (1 = do, 2 = re…), one octave below the path
+// notes. After ti (7th) it goes back to do. No note for 0 moves.
+export function moveNoteFreq(moves) {
+  const m = Math.floor(moves);
+  if (!(m >= 1)) return null;
+  return scaleFreq((m - 1) % MAJOR_LEN, SOUND.moveRoot);
+}
+
+// Decisive move: high do (C5, the first path note) only when solved in exactly
+// the minimum number of moves; otherwise nothing (only the "gachi").
+export function snapNoteFreq(moves, min) {
+  return moves === min ? SOUND.scaleRoot : null;
+}
+
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
+const MAJOR_LEN = MAJOR.length;
 
 // Frequency of the i-th note of the C major scale from the root (do, re, mi…).
 export function scaleFreq(i, root = SOUND.scaleRoot) {
@@ -201,6 +219,26 @@ export class Sound {
       this.burst(0, 0.035, { gain: SOUND.snap * 0.8, f0: 3200, f1: 900, filter: 'bandpass', q: 2.5 });
       this.tone(p, 0, 0.13, { type: 'square', gain: SOUND.snap * 0.35, to: p * 0.6, attack: 0.002 });
       this.tone(p * 0.5, 0, 0.16, { type: 'sine', gain: SOUND.snap, to: p * 0.35, attack: 0.002 });
+    });
+  }
+
+  // A soft scale note on top of the shift / undo sound: the note for the
+  // move count after the move (shift: one up, undo: one down).
+  moveNote(moves) {
+    const f = moveNoteFreq(moves);
+    if (!f) return;
+    this.play(() => {
+      this.tone(f, 0, SOUND.moveNoteDur, { type: 'sine', gain: SOUND.moveNote, attack: 0.01 });
+    });
+  }
+
+  // On the decisive "gachi": high do (C5) when it is the minimum move count.
+  snapNote(moves, min) {
+    const f = snapNoteFreq(moves, min);
+    if (!f) return;
+    this.play(() => {
+      this.tone(f, 0, 0.22, { type: 'sine', gain: SOUND.note, attack: 0.005 });
+      this.tone(f * 2, 0, 0.08, { type: 'triangle', gain: SOUND.note * 0.15 });
     });
   }
 

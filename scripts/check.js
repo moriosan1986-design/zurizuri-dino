@@ -16,7 +16,7 @@ import { STRINGS, LANGS, t, detectLang, clearLines } from '../src/i18n.js';
 import { parseParams } from '../src/params.js';
 import { meetPath, meetStops, walkRoutes, meetSchedule, decisiveSchedule } from '../src/meet.js';
 import { ERAS, eraOf, isEraStart, eraCssVars, dinoArtUrl } from '../src/eras.js';
-import { Sound, SOUND, scaleFreq, popFreq } from '../src/sound.js';
+import { Sound, SOUND, scaleFreq, popFreq, moveNoteFreq, snapNoteFreq } from '../src/sound.js';
 import { LAYOUT, MEET, DINO_ART, LANES, TITLE_BOARD } from '../src/layout.js';
 import {
   faceEachOther, walkFacing, createDino, setFacing,
@@ -1291,13 +1291,13 @@ test('all cleared / all perfect', () => {
 
 // ---- sound ----
 function fakeAudio() {
-  const log = { made: 0, started: 0, stopped: 0 };
-  const param = () => ({
+  const log = { made: 0, started: 0, stopped: 0, freqs: [] };
+  const param = (onSet) => ({
     value: 0,
-    setValueAtTime() {}, exponentialRampToValueAtTime() {}, linearRampToValueAtTime() {}, cancelScheduledValues() {},
+    setValueAtTime(v) { if (onSet) onSet(v); }, exponentialRampToValueAtTime() {}, linearRampToValueAtTime() {}, cancelScheduledValues() {},
   });
-  const node = () => ({
-    gain: param(), frequency: param(), Q: param(), type: '', buffer: null, loop: false,
+  const node = (osc) => ({
+    gain: param(), frequency: param(osc ? (v) => log.freqs.push(v) : null), Q: param(), type: '', buffer: null, loop: false,
     connect() {}, start() { log.started++; }, stop() { log.stopped++; },
   });
   class Ctx {
@@ -1310,7 +1310,7 @@ function fakeAudio() {
     }
     resume() { this.state = 'running'; }
     createGain() { return node(); }
-    createOscillator() { return node(); }
+    createOscillator() { return node(true); }
     createBiquadFilter() { return node(); }
     createBufferSource() { return node(); }
     createBuffer(ch, len) { const d = new Float32Array(len); return { getChannelData: () => d }; }
@@ -1492,6 +1492,64 @@ test('pop sound: one bright note, a little higher for more cells', () => {
   assert.ok(popFreq(2) / popFreq(1) < 1.1, 'only a little higher');
   assert.equal(popFreq(50), popFreq(SOUND.popMaxSteps + 1), 'capped');
   new Sound().pop(2); // no AudioContext: silent
+});
+
+// ---- move melody: each move one note higher ----
+const near = (a, b) => Math.abs(a - b) < 0.05;
+
+test('move melody: do, re, mi… from C4 per move; back to do after the 7th', () => {
+  const want = [261.63, 293.66, 329.63, 349.23, 392.0, 440.0, 493.88]; // C4..B4
+  want.forEach((f, i) => assert.ok(near(moveNoteFreq(i + 1), f), `move ${i + 1}: ${moveNoteFreq(i + 1)}`));
+  assert.ok(near(moveNoteFreq(8), want[0]), '8th move back to do');
+  assert.ok(near(moveNoteFreq(9), want[1]), '9th move re');
+  assert.ok(near(moveNoteFreq(15), want[0]), '15th move do again');
+  assert.equal(moveNoteFreq(0), null, 'no note at 0 moves (undo back to the start)');
+  assert.ok(moveNoteFreq(7) < SOUND.scaleRoot, 'below the path notes (C5 and up)');
+  assert.ok(SOUND.moveNote < SOUND.shift, 'quieter than the shift sound');
+  // undo: the note for the count after the undo is one note lower
+  assert.ok(moveNoteFreq(2) < moveNoteFreq(3));
+});
+
+test('move melody: decisive move plays C5 only at the minimum move count', () => {
+  assert.ok(near(snapNoteFreq(1, 1), 523.25), 'level 1: the first move is decisive, C5');
+  assert.ok(near(snapNoteFreq(4, 4), 523.25));
+  assert.equal(snapNoteFreq(5, 4), null, 'more than the minimum: only the "gachi"');
+  assert.ok(near(snapNoteFreq(3, 3), scaleFreq(0)), 'C5 = the first lit path note');
+});
+
+test('move melody: the sound plays those frequencies; nothing while OFF', () => {
+  const { Ctx, log } = fakeAudio();
+  const s = new Sound({ AudioCtor: Ctx });
+  s.unlock();
+  for (let m = 1; m <= 8; m++) {
+    log.freqs.length = 0;
+    s.moveNote(m);
+    assert.equal(log.freqs.length, 1, `one note for move ${m}`);
+    assert.ok(near(log.freqs[0], moveNoteFreq(m)));
+  }
+  log.freqs.length = 0;
+  s.moveNote(0);
+  assert.equal(log.freqs.length, 0, 'no note at 0 moves');
+  s.snapNote(3, 3);
+  assert.ok(log.freqs.some((f) => near(f, 523.25)), 'C5 on a minimum decisive move');
+  log.freqs.length = 0;
+  s.snapNote(4, 3);
+  assert.equal(log.freqs.length, 0, 'nothing extra above the minimum');
+  s.setEnabled(false);
+  const off = log.started;
+  s.moveNote(1); s.snapNote(1, 1);
+  assert.equal(log.started, off, 'no notes while OFF');
+  new Sound().moveNote(1); // no AudioContext: silent
+  new Sound().snapNote(1, 1);
+});
+
+test('move melody: main plays the note on shift and undo, not on the restart rewind', () => {
+  const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.ok(/sound\.shift\(anim\.type\);\s*sound\.moveNote\(game\.moves\)/.test(src), 'shift: note for the move count');
+  assert.ok(/sound\.undo\(anim\.type\);\s*sound\.moveNote\(game\.moves\)/.test(src), 'undo: note for the move count');
+  assert.ok(/sound\.snap\(type\); sound\.snapNote\(snapMoves, data\.min\)/.test(src), 'decisive: C5 with the "gachi"');
+  const rw = src.slice(src.indexOf('function rewind()'), src.indexOf('function pump()'));
+  assert.equal(rw.includes('moveNote'), false, 'rewind plays only its own sound');
 });
 
 // ---- browser modules at least parse (the whole import graph is parsed
