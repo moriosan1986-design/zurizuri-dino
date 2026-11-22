@@ -167,8 +167,8 @@ function showTitle() {
   mini.start();
 }
 
-// The drift map: the stage comes from the clears (?map=N shows stage N).
-// A stage not shown before drifts in once from the last one seen; it is saved
+// The drift globe: the stage comes from the clears (?map=N shows stage N).
+// A stage not shown before turns in once from the last one seen; it is saved
 // right away, so it does not play again (even if the screen is left early).
 function levelsMap() {
   const stage = params.map || driftStage(save.cleared);
@@ -223,8 +223,9 @@ function showLevels() {
       button(t('back'), showTitle, 'btn small back'),
       h('h2', { text: t('selectLevel') }),
     ]),
-    map.el,
-    groups,
+    // The globe on the left, the era buttons on the right (stacked on narrow
+    // portrait screens), both centered vertically.
+    h('div', { class: 'levels-body' }, [map.el, groups]),
   ]);
   show('levels', node, () => map.stop());
   map.start();
@@ -565,7 +566,7 @@ function startLevel(levelNo, opts = {}) {
 function showEnding() {
   applyLangToDocument();
   const perfect = allPerfect(save, LEVEL_COUNT);
-  // The continents as they are today, small.
+  // The globe as it is today, small.
   const map = new DriftMap(document, { stage: STAGE_COUNT, t, small: true });
   const node = h('div', { class: 'screen ending' }, [
     map.el,
