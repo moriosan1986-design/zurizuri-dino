@@ -4,7 +4,8 @@ import {
   parseBoard, parseMove, parseSolution, formatMove, canShift, isLocked,
   legalMoves, shiftCells, isConnected, findPath,
 } from '../src/board.js';
-import { solve } from '../src/solver.js';
+import { solve, hintFor, findHint, HINT_MAX_DEPTH } from '../src/solver.js';
+import { attachKeys } from '../src/input.js';
 import { Game, rewindTiming } from '../src/game.js';
 import { LEVELS } from '../src/levels.js';
 import {
@@ -156,6 +157,159 @@ LEVELS.forEach((lv, i) => {
   });
 });
 
+// ---- hint: the next move of a shortest answer from the current board ----
+// Deterministic "wandering" moves away from the start (k-th legal move pattern).
+function wander(lv, count, seed) {
+  const g = new Game(lv.board);
+  const moves = legalMoves(g.puzzle);
+  for (let k = 0; g.moves < count && k < 50; k++) {
+    const mv = moves[(seed * 5 + k * 3) % moves.length];
+    if (g.wouldClear(mv)) continue; // stay unsolved
+    g.shift(mv);
+  }
+  return g;
+}
+const hintTimes = [];
+function timedHint(g) {
+  const t0 = performance.now();
+  const mv = hintFor(g.puzzle, g.cells, HINT_MAX_DEPTH);
+  hintTimes.push(performance.now() - t0);
+  return mv;
+}
+// Follow the hint until clear: it must take exactly the shortest count.
+function followHints(g) {
+  const want = solve({ ...g.puzzle, cells: g.cells }, HINT_MAX_DEPTH);
+  assert.ok(want, 'no shortest answer within the hint limit');
+  for (let k = 0; k < want.depth; k++) {
+    assert.equal(g.isCleared(), false, `cleared early after ${k} hints`);
+    const mv = timedHint(g);
+    assert.ok(mv, `no hint at step ${k + 1}`);
+    assert.equal(g.shift(mv), true, `hint ${formatMove(mv)} is locked`);
+  }
+  assert.equal(g.isCleared(), true, `not cleared after ${want.depth} hints`);
+  return want.depth;
+}
+
+LEVELS.forEach((lv, i) => {
+  test(`level ${i + 1}: hints from the start and after 2-3 wandering moves clear in the fewest moves`, () => {
+    assert.equal(followHints(new Game(lv.board)), lv.min, 'from the start');
+    for (const [count, seed] of [[2, 1], [3, 2], [3, 7]]) {
+      const g = wander(lv, count, seed + i);
+      assert.equal(g.isCleared(), false);
+      const depth = followHints(g);
+      assert.ok(depth <= lv.min + count, `${depth} hints after ${count} wandering moves`);
+    }
+  });
+});
+
+test('hint: limit 10, null when nothing within the limit, cleared board -> null', () => {
+  assert.equal(HINT_MAX_DEPTH, 10);
+  const lv = LEVELS[19];
+  const p = parseBoard(lv.board);
+  assert.equal(hintFor(p, p.cells, lv.min - 1), null, 'found a hint below the minimum');
+  assert.ok(hintFor(p, p.cells, lv.min));
+  const g = new Game(lv.board);
+  for (const mv of parseSolution(lv.solution)) g.shift(mv);
+  assert.equal(hintFor(g.puzzle, g.cells, HINT_MAX_DEPTH), null, 'hint on a cleared board');
+  // the hint key is the arrow key of the view (setHint)
+  const { view } = makeView(20);
+  const key = formatMove(hintFor(p, p.cells, HINT_MAX_DEPTH));
+  assert.ok(view.arrows.has(key), `no arrow "${key}"`);
+  view.setHint(key);
+  assert.deepEqual([...view.arrows].filter(([, b]) => b.has('blink')).map(([k]) => k), [key]);
+  view.setHint(null);
+  assert.equal([...view.arrows].filter(([, b]) => b.has('blink')).length, 0);
+  view.hideLockNote();
+});
+
+test('hint search runs in pieces: same answer as solve, the page gets turns, cancel stops it', () => {
+  // A clock that runs queued callbacks one by one; each now() call takes 1 ms.
+  const makeClock = () => {
+    let now = 0;
+    const queue = [];
+    return {
+      setTimeout: (fn) => { queue.push(fn); },
+      now: () => now++,
+      runAll() { let turns = 0; while (queue.length) { queue.shift()(); turns++; } return turns; },
+    };
+  };
+  for (const [i, lv] of LEVELS.entries()) {
+    const g = wander(lv, 3, i + 2);
+    const clock = makeClock();
+    let got = 'not called';
+    findHint(g.puzzle, g.cells, (mv) => { got = mv; }, { clock, sliceMs: 4 });
+    assert.equal(got, 'not called', 'answered before the page got a turn');
+    const turns = clock.runAll();
+    assert.deepEqual(got, hintFor(g.puzzle, g.cells), `level ${i + 1}: different hint`);
+    if (i === 19) assert.ok(turns > 2, `level 20 searched in ${turns} piece(s)`);
+  }
+  const lv = LEVELS[19];
+  const p = parseBoard(lv.board);
+  const clock = makeClock();
+  let called = false;
+  const job = findHint(p, p.cells, () => { called = true; }, { clock, sliceMs: 4 });
+  clock.setTimeout(() => job.cancel());
+  clock.runAll();
+  assert.equal(called, false, 'cancelled search still answered');
+  // nothing within the limit -> null
+  let none = 'not called';
+  const c2 = makeClock();
+  findHint(p, p.cells, (mv) => { none = mv; }, { clock: c2, maxDepth: lv.min - 1 });
+  c2.runAll();
+  assert.equal(none, null);
+  // solve() itself is unchanged: the same minimum for every level
+  for (const l of LEVELS) assert.equal(solve(parseBoard(l.board), 8).depth, l.min);
+});
+
+test('hint: each search in the checks above took under 300 ms in total', () => {
+  const worst = Math.max(...hintTimes);
+  assert.ok(worst < 300, `slowest hint ${worst.toFixed(0)} ms`);
+});
+
+test('hint: clear text, no crown with a hint, crown kept, restart clears it, H key, Hint button', () => {
+  assert.equal(t('en', 'hintButton'), 'Hint');
+  assert.equal(t('ja', 'hintButton'), 'ヒント');
+  assert.equal(t('en', 'hintClear'), 'Cleared with a hint');
+  assert.equal(t('ja', 'hintClear'), 'ヒントを使ってクリア');
+  assert.equal(t('en', 'hintNone'), 'Try starting over');
+  assert.equal(t('ja', 'hintNone'), 'やりなおしてみよう');
+  const keys = (moves, min, hinted) => clearLines(moves, min, hinted).map((l) => l.key);
+  assert.deepEqual(keys(5, 5, true), ['result', 'hintClear']);
+  assert.deepEqual(keys(6, 5, true), ['result', 'tryBest']);
+  assert.deepEqual(keys(5, 5, false), ['result', 'perfect']);
+  // saving: a hinted clear is recorded with Infinity moves -> ✓ only, old crown stays
+  const d = emptySave();
+  recordClear(d, 4, Infinity, 2);
+  assert.equal(d.cleared[4], true);
+  assert.equal(d.perfect[4], undefined, 'crown after a hinted clear');
+  recordClear(d, 4, 2, 2);
+  assert.equal(d.perfect[4], true);
+  recordClear(d, 4, Infinity, 2);
+  assert.equal(d.perfect[4], true, 'the hint took the crown away');
+  const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.ok(src.includes("const perfect = !hinted && moves <= data.min;"), 'main.js: perfect ignores the hint');
+  assert.ok(src.includes('recordClear(save, levelNo, hinted ? Infinity : moves, data.min);'), 'main.js: hinted clear gets a crown');
+  assert.ok(/kind === 'restart'\) \{[\s\S]{0,200}state\.hintUsed = false;/.test(src), 'main.js: restart does not clear the hint record');
+  assert.ok(!/kind === 'undo'\) \{[\s\S]{0,200}hintUsed = false/.test(src), 'main.js: undo clears the hint record');
+  assert.ok(src.includes("button(t('hintButton'), () => enqueue({ kind: 'hint' }))"), 'main.js: no Hint button');
+  // H key
+  const listeners = [];
+  const target = { addEventListener: (type, fn) => listeners.push(fn) };
+  const calls = [];
+  attachKeys(target, {
+    undo: () => calls.push('undo'), restart: () => calls.push('restart'),
+    hint: () => { calls.push('hint'); return true; }, back: () => calls.push('back'),
+  });
+  let prevented = 0;
+  const press = (key, extra = {}) => listeners[0]({ key, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, preventDefault: () => { prevented++; }, ...extra });
+  press('h');
+  press('H', { shiftKey: true });
+  press('h', { ctrlKey: true });
+  assert.deepEqual(calls, ['hint', 'hint']);
+  assert.equal(prevented, 2);
+  assert.ok(readFileSync(new URL('../README.md', import.meta.url), 'utf8').includes('**Hint**: button or `H`'), 'README does not mention H');
+});
+
 // ---- undo / restart ----
 test('undo restores board and count; restart resets everything', () => {
   const lv = LEVELS[19];
@@ -300,7 +454,7 @@ test('clear card: fewest moves -> perfect, no tryBest; more -> tryBest with the 
     assert.ok(!card(lang, 6, 5).some((s) => s.includes('{')), `${lang}: placeholder left`);
   }
   const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  assert.ok(/clearLines\(moves, data\.min\)/.test(src), 'main.js does not build the clear card from clearLines');
+  assert.ok(/clearLines\(moves, data\.min, hinted\)/.test(src), 'main.js does not build the clear card from clearLines');
 });
 
 // ---- params ----

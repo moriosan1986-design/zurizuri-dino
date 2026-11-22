@@ -2,7 +2,8 @@
 import { LEVELS, LEVEL_COUNT } from './levels.js';
 import { Game, rewindTiming } from './game.js';
 import { decisiveSchedule } from './meet.js';
-import { isLocked, parseSolution } from './board.js';
+import { isLocked, parseSolution, formatMove } from './board.js';
+import { findHint } from './solver.js';
 import { BoardView, TitleBoard, createDino, showLockNote } from './view.js';
 import { attachDrag, attachKeys } from './input.js';
 import { LAYOUT, MEET } from './layout.js';
@@ -27,6 +28,7 @@ const app = document.getElementById('app');
 const t = (key, vars) => translate(lang, key, vars);
 
 const CROWN_SVG = '<svg class="crown" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8 L7.5 12 L12 5 L16.5 12 L21 8 L19 19 H5 Z"/></svg>';
+const HINT_NOTE_MS = 2500; // how long "Try starting over" stays
 const SPEAKER_SVG = '<svg class="speaker" viewBox="0 0 24 24" aria-hidden="true"><path class="body" d="M3 9 H7 L12 5 V19 L7 15 H3 Z"/><path class="waves" d="M15.5 9 a4 4 0 0 1 0 6 M18 6.5 a7.5 7.5 0 0 1 0 11"/><path class="mute" d="M15.5 9.5 L21 15 M21 9.5 L15.5 15"/></svg>';
 
 // ---------- sound ----------
@@ -227,12 +229,17 @@ function startLevel(levelNo, opts = {}) {
   hud.append(levelEl, countEl);
   const hintEl = levelNo === 1 ? h('div', { class: 'hint', text: t('hint') }) : null;
   if (hintEl) hud.appendChild(hintEl);
+  // "Try starting over" when the hint finds nothing (shown for a moment).
+  const hintNoteEl = h('div', { class: 'hint-note', 'aria-live': 'polite' });
+  hud.appendChild(hintNoteEl);
 
   const boardEl = h('div');
   const area = h('div', { class: 'board-area' }, [boardEl]);
+  const restartBtn = button(t('restart'), () => enqueue({ kind: 'restart' }));
   const controls = h('div', { class: 'controls' }, [
     button(t('undo'), () => enqueue({ kind: 'undo' })),
-    button(t('restart'), () => enqueue({ kind: 'restart' })),
+    restartBtn,
+    button(t('hintButton'), () => enqueue({ kind: 'hint' })),
     button(t('toLevels'), showLevels),
   ]);
   const panel = h('div', { class: 'clear-panel hidden', role: 'dialog', 'aria-modal': 'true' });
@@ -243,6 +250,9 @@ function startLevel(levelNo, opts = {}) {
   const state = {
     levelNo, data, game, panel, cleared: false, busy: false, queue: [], timers: [], alive: true,
     hintMove: levelNo === 1 ? data.solution.split(/\s+/)[0] : null,
+    // Hint button: the lit move ("r1+"), the search running, and whether a
+    // hint was shown in this try (no crown then; restart clears it).
+    hintKey: null, hintJob: null, hintUsed: false, noteSeq: 0,
   };
   play = state;
 
@@ -263,8 +273,50 @@ function startLevel(levelNo, opts = {}) {
 
   function updateHud() {
     movesEl.textContent = t('moves', { n: game.moves });
-    view.setHint(state.hintMove && game.moves === 0 && !state.cleared ? state.hintMove : null);
+    const firstHint = state.hintMove && game.moves === 0 ? state.hintMove : null;
+    view.setHint(state.cleared ? null : state.hintKey || firstHint);
     if (hintEl) hintEl.classList.toggle('faded', game.moves > 0);
+  }
+
+  // The board changes: the lit hint (and a search still running) is dropped.
+  function dropHint() {
+    state.hintKey = null;
+    if (state.hintJob) state.hintJob.cancel();
+    state.hintJob = null;
+  }
+
+  // Hint: light the next move of a shortest answer from the board as it is now.
+  // The search runs in small pieces, so play goes on meanwhile.
+  function startHint() {
+    dropHint();
+    const job = findHint(game.puzzle, game.cells, (move) => {
+      if (!state.alive || state.hintJob !== job) return;
+      state.hintJob = null;
+      if (state.cleared) return;
+      if (move) {
+        state.hintKey = formatMove(move);
+        state.hintUsed = true;
+        updateHud();
+      } else {
+        noHint();
+      }
+    });
+    state.hintJob = job;
+  }
+
+  // Nothing within the limit: nudge "Restart" and say so for a moment.
+  function noHint() {
+    restartBtn.classList.remove('nudge');
+    void restartBtn.offsetWidth;
+    restartBtn.classList.add('nudge');
+    hintNoteEl.textContent = t('hintNone');
+    hintNoteEl.classList.add('show');
+    const seq = ++state.noteSeq;
+    later(() => {
+      if (seq !== state.noteSeq) return; // a newer note is showing
+      restartBtn.classList.remove('nudge');
+      hintNoteEl.classList.remove('show');
+    }, HINT_NOTE_MS);
   }
 
   function enqueue(action) {
@@ -304,6 +356,7 @@ function startLevel(levelNo, opts = {}) {
         decisive = game.wouldClear(act.move);
         if (game.shift(act.move)) {
           anim = act.move;
+          dropHint();
           if (!decisive) sound.shift(anim.type);
         } else {
           decisive = false;
@@ -312,8 +365,18 @@ function startLevel(levelNo, opts = {}) {
       } else if (act.kind === 'undo') {
         // The inverse move: the same slide played backwards.
         anim = game.undo();
-        if (anim) sound.undo(anim.type);
+        if (anim) {
+          dropHint();
+          sound.undo(anim.type);
+        }
+      } else if (act.kind === 'hint') {
+        startHint();
+        continue;
       } else if (act.kind === 'restart') {
+        // Back to the start: a new try, so the crown is possible again.
+        dropHint();
+        state.hintUsed = false;
+        updateHud();
         if (game.moves > 0) {
           rewind();
           return;
@@ -349,10 +412,13 @@ function startLevel(levelNo, opts = {}) {
   async function onClear() {
     state.cleared = true;
     state.queue.length = 0;
+    dropHint();
     const moves = game.moves;
-    const perfect = moves <= data.min;
+    const hinted = state.hintUsed;
+    const perfect = !hinted && moves <= data.min;
     const wasAllCleared = allCleared(save, LEVEL_COUNT);
-    recordClear(save, levelNo, moves, data.min);
+    // With a hint: the ✓ only, no crown (a crown won before stays).
+    recordClear(save, levelNo, hinted ? Infinity : moves, data.min);
     persist();
     updateHud();
     // The ending comes after the clear that completes all levels, and after
@@ -383,16 +449,16 @@ function startLevel(levelNo, opts = {}) {
     if (!meetPlayed) sound.meet();
     // Fanfare after the two meeting notes, unless the show already played it.
     if (perfect && !meetShow.fanfarePlayed()) later(() => sound.fanfare(), MEET.fanfareDelayMs);
-    showClearPanel(moves, perfect, ending, skipped);
+    showClearPanel(moves, perfect, hinted, ending, skipped);
   }
 
-  function showClearPanel(moves, perfect, ending, skipped) {
+  function showClearPanel(moves, perfect, hinted, ending, skipped) {
     panel.innerHTML = '';
     const isLast = levelNo === LEVEL_COUNT;
     const card = h('div', { class: 'clear-card' }, [
       perfect ? h('div', { class: 'clear-crown drop', html: CROWN_SVG }) : null,
       h('h2', { class: 'clear-title', text: t('clear') }),
-      ...clearLines(moves, data.min).map((l) => h('p', { class: l.cls, text: t(l.key, l.vars) })),
+      ...clearLines(moves, data.min, hinted).map((l) => h('p', { class: l.cls, text: t(l.key, l.vars) })),
       ending ? h('p', { class: 'clear-all', text: t('allClear') }) : null,
       h('div', { class: 'clear-buttons' }, [
         ending || !isLast ? (() => {
@@ -456,6 +522,7 @@ function startLevel(levelNo, opts = {}) {
 
   show('play', node, () => {
     state.alive = false;
+    dropHint();
     state.timers.forEach(clearTimeout);
     if (state.meet) state.meet.skip();
     if (ro) ro.disconnect();
@@ -506,6 +573,11 @@ attachKeys(window, {
   restart: () => {
     if (!play || play.cleared) return false;
     play.enqueue({ kind: 'restart' });
+    return true;
+  },
+  hint: () => {
+    if (!play || play.cleared) return false;
+    play.enqueue({ kind: 'hint' });
     return true;
   },
   back: () => {

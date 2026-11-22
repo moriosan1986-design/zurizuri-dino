@@ -209,6 +209,11 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
 .count .min { opacity: 0.75; }
 .hint { font-size: 16px; font-weight: 700; color: var(--primary); transition: opacity 0.4s; }
 .hint.faded { opacity: 0.35; }
+/* Hint button found nothing: a short note, and "Restart" shakes a little. */
+.hint-note { min-height: 0; font-size: 15px; font-weight: 700; color: var(--primary); opacity: 0; transition: opacity 0.3s; }
+.hint-note:empty { display: none; }
+.hint-note.show { opacity: 1; }
+.controls .btn.nudge { animation: shake-x var(--shake-ms, 360ms) ease-in-out 2; }
 
 @media (orientation: landscape) {
   .play {
@@ -583,6 +588,7 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   85% { transform: scale(1.04); }
 }
 .clear-try { margin: 2px 0; font-size: 14px; opacity: 0.75; }
+.clear-hint { margin: 2px 0; font-size: 16px; font-weight: 700; color: var(--primary); }
 .clear-all { margin: 4px 0; font-size: 18px; font-weight: 800; color: var(--primary); }
 .clear-buttons { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
 .clear-buttons .btn { padding: 0 12px; font-size: 16px; }

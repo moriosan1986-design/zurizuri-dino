@@ -24,6 +24,11 @@ map to join the land and bring them together. 20 levels, in English and Japanese
   and down (one shift per cell dragged).
 - **Undo**: button, `Z` or `Ctrl+Z` (as many times as you like).
 - **Restart**: button or `R`.
+- **Hint**: button or `H`. Lights the arrow of the next move of a shortest
+  answer from the board as it is now (press again after moving for a new one).
+  A level cleared after using a hint gets the ✓ but no crown; **Restart** clears
+  that, so the crown can be won again on a fresh try. If no answer is found
+  within 10 moves, it suggests starting over instead.
 - **Level select**: button or `Esc`.
 
 All 20 levels can be chosen from the start.
@@ -82,7 +87,8 @@ Runs `scripts/check.js` with Node.js only. It checks the shift / wrap / lock /
 connection rules, undo and restart, saving (including broken save data and the
 sound setting), that English and Japanese text have the same keys, and runs an
 exhaustive breadth-first search on all 20 levels to confirm each listed minimum
-and sample answer. It also checks the meeting path (shortest, one orthogonal
+and sample answer, and that following the hint from the start and from a few
+wandering moves clears every level in the fewest moves. It also checks the meeting path (shortest, one orthogonal
 step at a time, on all 20 levels), where the dinos stop for odd and even path
 lengths, the era of every level, the shift easing's overshoot, and that the
 sound code runs silently without Web Audio.
