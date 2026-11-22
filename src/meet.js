@@ -40,10 +40,12 @@ export function pathStepFor(len) {
 // Timeline of the show in ms from the start of the path show.
 // opts: { reduced (prefers-reduced-motion), perfect (minimum moves) }; a plain
 // boolean is read as `reduced`. `reduced` keeps only the path lighting (no
-// wave, walk or confetti) but keeps the fanfare. Returns { light: [ms per
-// cell], stepMs, pathMs, lift, walkStart, walkSteps, meet, jump, heart, panel,
-// confetti, fanfare }; times that are skipped are null. A fanfare later than
-// `panel` is played by the caller after the clear panel is up.
+// wave, run, sprouts or confetti) but keeps the fanfare. Returns { light: [ms
+// per cell], stepMs, pathMs, lift, bloom: [ms per cell] (sprouts come up, from
+// both ends toward the middle at the running speed), walkStart, walkSteps,
+// meet, jump, heart, panel, confetti, fanfare }; times that are skipped are
+// null. A fanfare later than `panel` is played by the caller after the clear
+// panel is up.
 export function meetSchedule(len, opts = {}) {
   const o = typeof opts === 'boolean' ? { reduced: opts } : opts || {};
   const reduced = !!o.reduced;
@@ -55,7 +57,7 @@ export function meetSchedule(len, opts = {}) {
   if (reduced) {
     const panel = pathMs + MEET.reducedPanelDelayMs;
     return {
-      light, stepMs, pathMs, lift: false,
+      light, stepMs, pathMs, lift: false, bloom: null,
       walkStart: null, walkSteps: 0, meet: null, jump: null, heart: null, panel,
       confetti: null, fanfare: perfect ? panel + MEET.fanfareDelayMs : null,
     };
@@ -66,8 +68,10 @@ export function meetSchedule(len, opts = {}) {
   const meet = walkStart + walkSteps * MEET.walkStepMs + MEET.pauseAfterWalkMs;
   const heart = meet + Math.round(MEET.jumpMs / 2);
   const panel = meet + MEET.jumpMs + MEET.heartMs;
+  const bloom = [];
+  for (let i = 0; i < len; i++) bloom.push(walkStart + Math.min(i, len - 1 - i) * MEET.walkStepMs);
   return {
-    light, stepMs, pathMs, lift: true,
+    light, stepMs, pathMs, lift: true, bloom,
     walkStart, walkSteps, meet, jump: meet, heart, panel,
     confetti: perfect ? meet : null,
     fanfare: perfect ? meet + MEET.fanfareDelayMs : null,
