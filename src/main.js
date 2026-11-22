@@ -382,6 +382,7 @@ function startLevel(levelNo, opts = {}) {
           dropHint();
           if (!decisive) {
             sound.shift(anim.type);
+            sound.moveNote(game.moves);
             joined = joinedCells(before, game.n, anim, game.puzzle.a, game.puzzle.b);
           }
         } else {
@@ -394,6 +395,7 @@ function startLevel(levelNo, opts = {}) {
         if (anim) {
           dropHint();
           sound.undo(anim.type);
+          sound.moveNote(game.moves);
         }
       } else if (act.kind === 'hint') {
         startHint();
@@ -418,7 +420,8 @@ function startLevel(levelNo, opts = {}) {
         updateHud();
         view.animate(anim, { decisive: true, reduced });
         const type = anim.type;
-        later(() => sound.snap(type), ds.snap);
+        const snapMoves = game.moves;
+        later(() => { sound.snap(type); sound.snapNote(snapMoves, data.min); }, ds.snap);
         later(onClear, ds.show);
         return;
       }
