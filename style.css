@@ -395,10 +395,58 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   top: calc((var(--r) + var(--oy, 0)) * var(--u));
 }
 .board .dino.moving { transition: left var(--walk-ms, 180ms) linear, top var(--walk-ms, 180ms) linear; }
-/* Walking bob and the hop move the sticker only; the shadow stays on the ground. */
-.board .dino.walking .dino-sprite { animation: bob var(--walk-ms, 180ms) ease-in-out infinite; }
+/* Running hops and the jump move the sticker only; the shadow stays on the ground. */
+.board .dino.running .dino-sprite { animation: run-hop var(--walk-ms, 100ms) ease-out infinite; }
 .board .dino.jump .dino-sprite { animation: hop var(--jump-ms, 420ms) ease-out 1; }
 .pathcell.still { animation: none; }
+
+/* After a clear: ferns / grass / flowers sprout on the path (src/view.js
+   sproutSpots / sproutSvg, kinds per era in src/eras.js). --sx / --sy: the foot
+   in the cell (0..1), --ss: size. They stay until the board is replaced. */
+.field .sprout {
+  position: absolute;
+  --sw: calc(var(--u) * 0.32 * var(--ss, 1));
+  left: calc((var(--c) + var(--sx, 0.5)) * var(--u) - var(--sw) / 2);
+  top: calc((var(--r) + var(--sy, 0.7)) * var(--u) - var(--sw));
+  width: var(--sw);
+  height: var(--sw);
+  transform-origin: 50% 100%;
+  animation: sprout-pop var(--sprout-ms, 320ms) ease-out both;
+  --sprout: #6dbb52;
+}
+.field .sprout.still { animation: none; }
+.field .sprout svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.field .sprout .stem,
+.field .sprout .leaf { fill: none; stroke: var(--sprout); stroke-linecap: round; stroke-linejoin: round; }
+.field .sprout .stem { stroke-width: 1.8; }
+.field .sprout .leaf { stroke-width: 1.6; }
+.field .sprout .petal { fill: var(--flower, #fff2a8); stroke: rgba(0, 0, 0, 0.12); stroke-width: 0.5; }
+.field .sprout .middle { fill: #f5a524; }
+.era-triassic .field .sprout { --sprout: #7cc35a; }
+.era-jurassic .field .sprout { --sprout: #a8e07a; }
+.era-jurassic .field .sprout.fern { --sprout: #cdeea0; }
+.era-cretaceous .field .sprout { --sprout: #3d8a32; }
+/* A puff of dust at the running dino's feet. */
+.field .dust {
+  position: absolute;
+  left: calc((var(--c) + 0.5) * var(--u) - var(--u) * 0.2);
+  top: calc((var(--r) + 0.78) * var(--u) - var(--u) * 0.1);
+  width: calc(var(--u) * 0.4);
+  height: calc(var(--u) * 0.2);
+}
+.field .dust::before,
+.field .dust::after {
+  content: "";
+  position: absolute;
+  top: 20%;
+  width: 45%;
+  height: 80%;
+  border-radius: 50%;
+  background: rgba(255, 248, 230, 0.75);
+  animation: dust-puff var(--dust-ms, 320ms) ease-out both;
+}
+.field .dust::before { left: 0; --dx: -1; }
+.field .dust::after { right: 0; --dx: 1; }
 
 /* heart over the two dinos when they meet */
 .board .heart {
@@ -415,6 +463,20 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
 }
 .board .heart.still { animation: none; }
 .board .heart svg { width: 42%; height: 42%; fill: #ff5d7a; stroke: #fff; stroke-width: 1.6; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.3)); }
+/* Game board: a bigger heart that bursts out, small hearts flying off it. */
+.board .heart.big { animation: heart-burst 0.5s ease-out; }
+.board .heart.big.still { animation: none; }
+.board .heart.big > svg { width: 60%; height: 60%; }
+.board .heart .heart-bit {
+  position: absolute;
+  left: 41%;
+  top: 41%;
+  width: 18%;
+  height: 18%;
+  opacity: 0;
+  animation: heart-bit var(--heart-bit-ms, 600ms) ease-out both;
+}
+.board .heart .heart-bit svg { width: 100%; height: 100%; stroke-width: 2.4; filter: none; }
 
 /* Cretaceous: small flower dots on the land */
 .era-cretaceous .field .tile::after {
@@ -562,8 +624,33 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
 }
 @keyframes hop {
   0%, 100% { transform: translateY(0); }
-  45% { transform: translateY(-30%); }
-  75% { transform: translateY(0) scaleY(0.92); }
+  45% { transform: translateY(-42%); }
+  75% { transform: translateY(0) scaleY(0.9); }
+}
+@keyframes run-hop {
+  0%, 100% { transform: translateY(0); }
+  45% { transform: translateY(-12%); }
+}
+@keyframes sprout-pop {
+  0% { opacity: 0; transform: scale(0); }
+  55% { opacity: 1; transform: scale(1.2, 1.25); }
+  78% { transform: scale(0.94, 0.9); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes dust-puff {
+  0% { opacity: 0.9; transform: translateX(0) scale(0.4); }
+  100% { opacity: 0; transform: translate(calc(var(--dx, 0) * 40%), -30%) scale(1.3); }
+}
+@keyframes heart-burst {
+  0% { opacity: 0; transform: translateY(30%) scale(0.2); }
+  55% { opacity: 1; transform: translateY(-10%) scale(1.35); }
+  80% { transform: translateY(0) scale(0.94); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes heart-bit {
+  0% { opacity: 0; transform: translate(0, 0) scale(0.4); }
+  20% { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(var(--bx, 0) * 260%), calc(var(--by, -1) * 260%)) scale(1); }
 }
 
 /* ---------- clear panel ---------- */
@@ -840,6 +927,7 @@ button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
   .field .tile.pop { animation: none; } /* the glow only, no bounce */
   .dino .dino-art { transition: none; }
   .board .confetti { display: none; }
+  .field .sprout, .field .dust, .board .heart .heart-bit { display: none; } /* the path only lights */
   .ending-text, .ending-perfect, .ending .menu { animation: none; }
   .drift-map.drifting .map-caption, .drift-map.arrived .map-caption { transition: none; animation: none; opacity: 1; }
   .drift-map .globe-img { transform: none; }

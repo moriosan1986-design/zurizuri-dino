@@ -10,6 +10,7 @@ export const ERAS = [
     last: 6,
     dinoA: 'coelophysis',
     dinoB: 'plateosaurus',
+    bloom: ['fern'], // what sprouts on the path after a clear (src/view.js sproutSvg)
     colors: {
       land: '#b5643c', // red-brown
       landEdge: '#86452a',
@@ -27,6 +28,7 @@ export const ERAS = [
     last: 13,
     dinoA: 'stegosaurus',
     dinoB: 'brachiosaurus',
+    bloom: ['grass', 'fern'],
     colors: {
       land: '#2f7d3a', // dark green
       landEdge: '#1f5a28',
@@ -44,6 +46,7 @@ export const ERAS = [
     last: 20,
     dinoA: 'triceratops',
     dinoB: 'trex',
+    bloom: ['flower'],
     colors: {
       land: '#7ccf5a', // light green with flower dots
       landEdge: '#55a33b',
@@ -68,6 +71,13 @@ export function eraOf(level) {
 // True on the first level of an era (1, 7, 14): the era name is shown.
 export function isEraStart(level) {
   return ERAS.some((e) => e.first === level);
+}
+
+// Kinds of sprouts on the path after a clear ('fern' / 'grass' / 'flower'),
+// for an era object or id; grass when there is no era.
+export function bloomKinds(era) {
+  const e = typeof era === 'string' ? ERAS.find((x) => x.id === era) : era;
+  return e && e.bloom && e.bloom.length ? e.bloom.slice() : ['grass'];
 }
 
 // CSS custom properties for an era (applied on the play screen).

@@ -15,13 +15,13 @@ import {
 import { STRINGS, LANGS, t, detectLang, clearLines } from '../src/i18n.js';
 import { parseParams } from '../src/params.js';
 import { meetPath, meetStops, walkRoutes, meetSchedule, decisiveSchedule } from '../src/meet.js';
-import { ERAS, eraOf, isEraStart, eraCssVars, dinoArtUrl } from '../src/eras.js';
+import { ERAS, eraOf, isEraStart, eraCssVars, dinoArtUrl, bloomKinds } from '../src/eras.js';
 import { Sound, SOUND, scaleFreq, popFreq, moveNoteFreq, snapNoteFreq } from '../src/sound.js';
 import { LAYOUT, MEET, DINO_ART, LANES, TITLE_BOARD } from '../src/layout.js';
 import {
   faceEachOther, walkFacing, createDino, setFacing,
   BoardView, lockLanes, laneMask, liftLines, showLockNote,
-  TitleBoard, titleBoard, titleMoves, shiftGrid, gridPath, POP, popDelays,
+  TitleBoard, titleBoard, titleMoves, shiftGrid, gridPath, POP, popDelays, sproutSpots,
 } from '../src/view.js';
 import {
   DriftMap, DRIFT, STAGES, STAGE_COUNT, driftStage, globeUrl, turnAt, easeInOut,
@@ -636,7 +636,64 @@ test('path wave: 2..12 cells always finish within 500 ms, rising notes one per c
   }
   assert.equal(MEET.pathStepMs, 45);
   assert.equal(MEET.pathLiftPx, 6);
-  assert.equal(MEET.walkStepMs, 150);
+  assert.equal(MEET.walkStepMs, 100, 'dinos run: 100 ms per cell (was a 150 ms walk)');
+});
+
+// The show before the run (150 ms walk per cell), to compare the length with.
+function oldMeetPanel(len) {
+  const s = meetSchedule(len);
+  const walkSteps = s.walkSteps;
+  return s.pathMs + 200 + walkSteps * 150 + 120 + 420 + 700;
+}
+
+test('bloom run: sprouts from both ends to the middle at the running speed; never longer than before', () => {
+  for (let len = 2; len <= 12; len++) {
+    const s = meetSchedule(len);
+    assert.ok(s.panel <= oldMeetPanel(len), `len ${len}: panel at ${s.panel} ms, before ${oldMeetPanel(len)} ms`);
+    assert.equal(s.bloom.length, len);
+    assert.ok(s.bloom.every((ms) => ms >= s.pathMs), 'sprouts come after the path has lit');
+    assert.equal(s.bloom[0], s.walkStart, 'both ends sprout when the run starts');
+    assert.equal(s.bloom[len - 1], s.walkStart);
+    for (let i = 0; i < len; i++) {
+      assert.equal(s.bloom[i], s.bloom[len - 1 - i], `len ${len}: both halves at the same pace`);
+      if (i > 0 && i <= (len - 1) / 2) assert.equal(s.bloom[i] - s.bloom[i - 1], MEET.walkStepMs, 'one cell per running step');
+    }
+    assert.ok(Math.max(...s.bloom) <= s.meet, 'the middle has sprouted when they meet');
+    assert.equal(meetSchedule(len, { reduced: true }).bloom, null, 'no sprouts with reduced motion');
+    assert.equal(meetSchedule(len, { reduced: true }).panel, s.pathMs + MEET.reducedPanelDelayMs, 'reduced motion: as before');
+  }
+});
+
+test('bloom kinds: Triassic ferns, Jurassic grass and ferns, Cretaceous flowers', () => {
+  assert.deepEqual(bloomKinds('triassic'), ['fern']);
+  assert.deepEqual(bloomKinds('jurassic'), ['grass', 'fern']);
+  assert.deepEqual(bloomKinds('cretaceous'), ['flower']);
+  assert.deepEqual(bloomKinds(ERAS[2]), ['flower']);
+  assert.deepEqual(bloomKinds(null), ['grass']);
+  assert.equal(new Set(ERAS.map((e) => bloomKinds(e).join())).size, 3, 'each era is a little different');
+  assert.equal(ERAS[2].colors.flower, '#fff2a8');
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(css.includes('var(--flower, #fff2a8)'), 'flowers use the Cretaceous flower color');
+});
+
+test('sprout spots: 2-3 per cell, inside the cell, kinds from the era', () => {
+  let seed = 7;
+  const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  const counts = new Set();
+  for (let k = 0; k < 200; k++) {
+    const spots = sproutSpots(['grass', 'fern'], rand);
+    counts.add(spots.length);
+    assert.ok(spots.length >= MEET.sproutMin && spots.length <= MEET.sproutMax);
+    for (const s of spots) {
+      assert.ok(s.x >= 0.18 && s.x <= 0.82 && s.y >= 0.5 && s.y <= 0.85, `spot ${s.x}, ${s.y}`);
+      assert.ok(s.delay >= 0 && s.delay <= MEET.sproutMaxDelayMs);
+      assert.ok(['grass', 'fern'].includes(s.kind));
+    }
+    for (let j = 1; j < spots.length; j++) assert.ok(spots[j].x > spots[j - 1].x, 'one band each, left to right');
+  }
+  assert.deepEqual([...counts].sort(), [2, 3]);
+  assert.ok(sproutSpots(['flower'], () => 0.99).every((s) => s.kind === 'flower'));
+  assert.ok(MEET.sproutMs + MEET.sproutMaxDelayMs < MEET.jumpMs + MEET.heartMs, 'the last sprouts are up before the panel');
 });
 
 test('perfect only: confetti and fanfare are scheduled; reduced motion drops nudge / wave / confetti', () => {
@@ -839,6 +896,52 @@ function makeView(levelNo, lang = 'en') {
   const view = new BoardView(root, game, { onArrow() {}, onLocked() {} }, (k, v) => t(lang, k, v), {}, { lockNote: showLockNote(levelNo) });
   return { view, root, game };
 }
+
+// Plays the clear show of a level (sample answer) and skips to the end.
+function playLevelMeet(levelNo, opts) {
+  const { view, root, game } = makeView(levelNo);
+  for (const mv of parseSolution(LEVELS[levelNo - 1].solution)) game.shift(mv);
+  const path = game.path();
+  const show = view.playMeet(path, opts);
+  show.skip();
+  return { view, root, path };
+}
+
+test('clear show: every era sprouts its own plants on the path, dinos meet, big heart; reduced only lights', () => {
+  const seen = {};
+  for (const [levelNo, era] of [[1, 'triassic'], [7, 'jurassic'], [14, 'cretaceous']]) {
+    const { view, root, path } = playLevelMeet(levelNo, { era });
+    const sprouts = root.findAll('sprout');
+    assert.ok(sprouts.length >= path.length * MEET.sproutMin && sprouts.length <= path.length * MEET.sproutMax, `level ${levelNo}: ${sprouts.length} sprouts`);
+    assert.ok(sprouts.every((s) => s.has('still')), 'skip: sprouts drawn still');
+    const kinds = new Set(sprouts.map((s) => ['fern', 'grass', 'flower'].find((k) => s.has(k))));
+    for (const k of kinds) assert.ok(bloomKinds(era).includes(k), `${era}: ${k}`);
+    seen[era] = [...kinds].sort().join();
+    for (const p of path) {
+      const n = sprouts.filter((s) => Number(s.style.getPropertyValue('--r')) === p.r && Number(s.style.getPropertyValue('--c')) === p.c).length;
+      assert.ok(n >= MEET.sproutMin && n <= MEET.sproutMax, `cell ${p.r},${p.c}: ${n} sprouts`);
+    }
+    assert.ok(root.find('heart') && root.find('heart').has('big'), 'big heart');
+    assert.equal(view.dinos.a.has('running'), false, 'stopped running');
+    assert.equal(root.findAll('pathcell').length, path.length, 'path cells lit');
+  }
+  assert.equal(seen.triassic, 'fern');
+  assert.equal(seen.cretaceous, 'flower');
+  assert.notEqual(seen.triassic, seen.cretaceous);
+  // the animated heart bursts with small hearts
+  const { view: v2 } = playLevelMeet(1, { era: 'triassic' });
+  v2.heart.remove();
+  v2.heart = null;
+  v2.showHeart(null, true);
+  assert.equal(v2.heart.findAll('heart-bit').length, MEET.heartBits);
+  assert.ok(MEET.heartBits >= 3 && MEET.heartBits <= 4);
+  // reduced motion: the path lights, nothing else
+  const { view: v3, root: r3, path: p3 } = playLevelMeet(14, { era: 'cretaceous', reduced: true });
+  assert.equal(r3.findAll('pathcell').length, p3.length, 'reduced: path cells lit');
+  assert.equal(r3.findAll('sprout').length, 0, 'no sprouts with reduced motion');
+  assert.equal(r3.findAll('heart').length, 0, 'no heart with reduced motion');
+  assert.equal(v3.dustLayer.children.length, 0, 'no dust with reduced motion');
+});
 
 LEVELS.forEach((lv, i) => {
   test(`level ${i + 1}: one lane per locked row / column, over that line; no .lockcell`, () => {

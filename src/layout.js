@@ -67,17 +67,26 @@ export const DINO_ART = {
   turnMs: 120, // turning around (left <-> right) while walking
 };
 
-// The meeting show after a clear (about 2.5 s in total for a typical path).
+// The meeting show after a clear (about 2.2 s in total for a typical path).
 export const MEET = {
   pathStepMs: 45, // 1. path cells lift and light one by one (a wave), A side first
   pathLiftMs: 180, // one cell goes up and back down in this time
   pathLiftPx: 6,
   pathMaxMs: 500, // the whole wave never takes longer (long paths step faster)
   pauseAfterPathMs: 200,
-  walkStepMs: 150, // 2. dinos walk one cell per step, bobbing
+  walkStepMs: 100, // 2. dinos run one cell per step, hopping a little (was a 150 ms walk)
+  // 2'. while they run, ferns / grass / flowers (src/eras.js bloom) sprout on the
+  // path cells from both ends toward the middle, one cell per walkStepMs.
+  sproutMin: 2, // sprouts per cell: 2 or 3
+  sproutMax: 3,
+  sproutMs: 320, // one sprout pops up with a little bounce
+  sproutMaxDelayMs: 60, // sprouts of one cell start within this time
+  dustMs: 320, // a small puff of dust at the feet, once per running step
   pauseAfterWalkMs: 120,
-  jumpMs: 420, // 4. one hop together, then a heart pops up
+  jumpMs: 420, // 4. one high hop together, then a big heart bursts out
   heartMs: 700, // heart stays before the clear panel
+  heartBits: 4, // small hearts flying out of the big one
+  heartBitMs: 600,
   sameCellOffset: 0.24, // odd path: both dinos share the middle cell, pushed apart by this (cells)
   reducedPanelDelayMs: 300, // prefers-reduced-motion: wait after lighting the path
   crownDropMs: 520, // "perfect": crown falls into the clear card

@@ -3,7 +3,7 @@
 import { LAYOUT, MEET, DINO_ART, LANES, TITLE_BOARD } from './layout.js';
 import { isLocked, findPath } from './board.js';
 import { meetSchedule, walkRoutes } from './meet.js';
-import { dinoArtUrl } from './eras.js';
+import { ERAS, dinoArtUrl, bloomKinds } from './eras.js';
 
 // A and B look at each other: B to the right of A (or the same column) ->
 // A faces right, B faces left; B to the left -> the other way round.
@@ -116,7 +116,57 @@ export function popDelays(count) {
   return Array.from({ length: count }, (_, k) => k * POP.staggerMs);
 }
 
+// Sprouts on one path cell after a clear: MEET.sproutMin..sproutMax of them,
+// each in its own band across the cell (so they do not pile up), at a random
+// height. x / y: the sprout's foot in the cell (0..1), s: size, delay (ms),
+// kind: one of `kinds`. rand: () => [0, 1).
+export function sproutSpots(kinds, rand = Math.random) {
+  const span = MEET.sproutMax - MEET.sproutMin + 1;
+  const count = MEET.sproutMin + Math.min(span - 1, Math.floor(rand() * span));
+  const spots = [];
+  for (let k = 0; k < count; k++) {
+    const x = (k + 0.5) / count + (rand() - 0.5) * (0.5 / count);
+    spots.push({
+      x: +Math.min(0.82, Math.max(0.18, x)).toFixed(3),
+      y: +(0.5 + rand() * 0.35).toFixed(3),
+      s: +(0.8 + rand() * 0.35).toFixed(3),
+      delay: Math.round(rand() * MEET.sproutMaxDelayMs),
+      kind: kinds[Math.min(kinds.length - 1, Math.floor(rand() * kinds.length))],
+    });
+  }
+  return spots;
+}
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
+
+// One sprout, drawn in a 20x20 box with its foot at the bottom middle.
+// 'fern': a curled frond with leaflets; 'grass': three blades; 'flower': five
+// petals (the Cretaceous flower color) on a short stem. Colors: style.css.
+function sproutSvg(kind) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 20 20');
+  svg.setAttribute('aria-hidden', 'true');
+  const add = (tag, cls, attrs) => {
+    const e = document.createElementNS(SVG_NS, tag);
+    e.setAttribute('class', cls);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    svg.appendChild(e);
+  };
+  if (kind === 'flower') {
+    add('path', 'stem', { d: 'M10 19.5 L10 11' });
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2 - Math.PI / 2;
+      add('circle', 'petal', { cx: (10 + Math.cos(a) * 3).toFixed(2), cy: (8 + Math.sin(a) * 3).toFixed(2), r: '2.6' });
+    }
+    add('circle', 'middle', { cx: '10', cy: '8', r: '1.7' });
+  } else if (kind === 'fern') {
+    add('path', 'stem', { d: 'M10 19.5 C9.5 14 10 9 13.5 4.5 C14.5 3.5 15.5 4 15 5' });
+    add('path', 'leaf', { d: 'M9.9 16 L6 13.6 M10 16 L13.6 14 M10.1 12.5 L6.6 10 M10.4 12.3 L14 10.8 M11.2 9 L8.4 6.6 M11.6 8.8 L14.6 7.6' });
+  } else {
+    add('path', 'stem', { d: 'M10 19.5 Q9 12 5.5 7 M10 19.5 Q10.4 11 11 4.5 M10 19.5 Q12 13 15.5 9' });
+  }
+  return svg;
+}
 
 function el(tag, cls, parent) {
   const e = document.createElement(tag);
@@ -197,6 +247,9 @@ export class BoardView {
     this.root.style.setProperty('--n', n);
     this.root.style.setProperty('--walk-ms', `${MEET.walkStepMs}ms`);
     this.root.style.setProperty('--jump-ms', `${MEET.jumpMs}ms`);
+    this.root.style.setProperty('--sprout-ms', `${MEET.sproutMs}ms`);
+    this.root.style.setProperty('--dust-ms', `${MEET.dustMs}ms`);
+    this.root.style.setProperty('--heart-bit-ms', `${MEET.heartBitMs}ms`);
     this.root.style.setProperty('--shake-ms', `${LAYOUT.shakeMs}ms`);
     this.root.style.setProperty('--lane-dark', LANES.dark);
     this.root.style.setProperty('--lane-stripe', LANES.stripe);
@@ -257,6 +310,8 @@ export class BoardView {
     this.laneLayer = el('div', 'layer lanes', this.field);
     this.liftLayer = el('div', 'layer glows', this.field);
     this.pathLayer = el('div', 'layer paths', this.field);
+    this.bloomLayer = el('div', 'layer blooms', this.field); // sprouts after a clear
+    this.dustLayer = el('div', 'layer dust', this.field); // puffs under the running dinos
     this.popLayer = el('div', 'layer pops', this.field);
     // Dinos (and the heart) sit over the field but outside it, so a sticker
     // that reaches past the board edge is not clipped.
@@ -520,8 +575,11 @@ export class BoardView {
   }
 
   // The meeting show (see src/meet.js for the timeline):
-  // light the path A -> B, walk both dinos to the middle, hop, heart.
-  // opts: { reduced, perfect, onNote(i), onMeet(), onFanfare() }.
+  // light the path A -> B, then sprouts come up from both ends while both
+  // dinos run (hopping, kicking up dust) to the middle, a high hop, a big heart
+  // bursting with small ones. Sprouts stay on the board until it is replaced.
+  // opts: { reduced, perfect, era (id; default: the era-* class around the
+  // board), onNote(i), onMeet(), onFanfare() }.
   // Returns { done: Promise, skip(), fanfarePlayed() }; skip() jumps straight
   // to the final picture and resolves `done`. A fanfare that was not played
   // by the show (skipped, or reduced motion) is left to the caller.
@@ -576,13 +634,29 @@ export class BoardView {
       resolveDone();
     };
 
+    const kinds = bloomKinds(opts.era || this.eraId());
+    const bloomed = new Set();
+    const bloom = (i, animate = true) => {
+      if (bloomed.has(i)) return;
+      bloomed.add(i);
+      this.sprout(path[i], kinds, animate);
+    };
+
     sched.light.forEach((ms, i) => at(ms, () => {
       light(i);
       if (opts.onNote) opts.onNote(i);
     }));
     if (!reduced) {
+      sched.bloom.forEach((ms, i) => at(ms, () => bloom(i)));
       for (let s = 1; s <= sched.walkSteps; s++) {
-        at(sched.walkStart + (s - 1) * MEET.walkStepMs, () => this.walkTo(routes, s, true));
+        at(sched.walkStart + (s - 1) * MEET.walkStepMs, () => {
+          // dust where each dino that still runs takes off
+          for (const name of ['a', 'b']) {
+            const route = routes[name];
+            if (s < route.length) this.dust(route[s - 1]);
+          }
+          this.walkTo(routes, s, true);
+        });
       }
       at(sched.meet, () => {
         this.walkTo(routes, Infinity, false);
@@ -602,6 +676,7 @@ export class BoardView {
       timers.forEach(clearTimeout);
       path.forEach((_, i) => light(i, false));
       if (!reduced) {
+        path.forEach((_, i) => bloom(i, false));
         this.walkTo(routes, Infinity, false);
         for (const d of Object.values(this.dinos)) d.classList.remove('moving', 'jump');
         this.showHeart(routes, false);
@@ -610,6 +685,33 @@ export class BoardView {
       finish();
     };
     return { done, skip, fanfarePlayed: () => fanfarePlayed };
+  }
+
+  // The era id from the era-* class on the screen around the board, or null.
+  eraId() {
+    if (typeof this.root.closest !== 'function') return null;
+    const era = ERAS.find((e) => this.root.closest(`.era-${e.id}`));
+    return era ? era.id : null;
+  }
+
+  // 2-3 small sprouts come up (with a bounce) on path cell `p`.
+  sprout(p, kinds, animate) {
+    for (const s of sproutSpots(kinds)) {
+      const d = el('div', animate ? `sprout ${s.kind}` : `sprout ${s.kind} still`, this.bloomLayer);
+      place(d, p.r, p.c);
+      d.style.setProperty('--sx', s.x);
+      d.style.setProperty('--sy', s.y);
+      d.style.setProperty('--ss', s.s);
+      if (animate) d.style.animationDelay = `${s.delay}ms`;
+      d.appendChild(sproutSvg(s.kind));
+    }
+  }
+
+  // A small puff of dust at the feet on cell `p`; removes itself.
+  dust(p) {
+    const d = el('div', 'dust', this.dustLayer);
+    place(d, p.r, p.c);
+    setTimeout(() => d.remove(), MEET.dustMs + 20);
   }
 
   // Wave: the land tile (and a dino standing there) at `p` goes up and back.
@@ -645,7 +747,7 @@ export class BoardView {
       d.style.setProperty('--ox', ox);
       d.style.setProperty('--oy', oy);
       d.classList.add('moving');
-      d.classList.toggle('walking', walking);
+      d.classList.toggle('running', walking);
       // Face the way of the step just taken.
       if (walking && idx > 0) setFacing(d, walkFacing(route[idx - 1], p, d.dataset.facing));
     }
@@ -658,7 +760,8 @@ export class BoardView {
     }
   }
 
-  // One small heart above the two dinos.
+  // A big heart above the two dinos; when animated it bursts out with
+  // MEET.heartBits small hearts flying off around it.
   showHeart(routes, animate) {
     if (this.heart) return;
     const pa = this.dinos.a.style;
@@ -666,9 +769,20 @@ export class BoardView {
     const num = (s, k) => Number(s.getPropertyValue(k)) || 0;
     const r = (num(pa, '--r') + num(pa, '--oy') + num(pb, '--r') + num(pb, '--oy')) / 2;
     const c = (num(pa, '--c') + num(pa, '--ox') + num(pb, '--c') + num(pb, '--ox')) / 2;
-    const h = el('div', animate ? 'heart' : 'heart still', this.dinoLayer);
+    const h = el('div', animate ? 'heart big' : 'heart big still', this.dinoLayer);
     place(h, r, c);
     h.appendChild(heartSvg());
+    if (animate) {
+      for (let k = 0; k < MEET.heartBits; k++) {
+        // spread over the upper half, a little random
+        const a = Math.PI * (1.1 + (0.8 * k) / Math.max(1, MEET.heartBits - 1)) + (Math.random() - 0.5) * 0.3;
+        const bit = el('span', 'heart-bit', h);
+        bit.style.setProperty('--bx', Math.cos(a).toFixed(2));
+        bit.style.setProperty('--by', Math.sin(a).toFixed(2));
+        bit.appendChild(heartSvg());
+        setTimeout(() => bit.remove(), MEET.heartBitMs + 20);
+      }
+    }
     this.heart = h;
   }
 
